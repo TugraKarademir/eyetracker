@@ -54,6 +54,18 @@ assert.deepEqual(JSON.parse(JSON.stringify(r.ir)), [[0.123, -0.5], [0.2, 0.3]]);
 assert.deepEqual([...r.bs], [0.2, 0.1]);
 assert.equal(r.p3[0], 1.235); assert.equal(r.b, 0); assert.deepEqual([...r.re], [0.5, 0.6]);
 assert.equal(KareKayit.satir(l, bsAd, {}, { re: false }).re, undefined);
+// 2b) 478 yüz noktası düz diziye (x,y,z 4 basamak) + kare boyutu/kırpma; secenek.lm=false ile atlanır; 478'den azsa null
+{
+  const lm = Array.from({ length: 478 }, (_, i) => ({ x: i / 1000 + 0.000049, y: 0.5, z: -0.012345 }));
+  const s = KareKayit.satir({ ...l, lm, lmK: [640, 360, 100, 50, 640, 360, 1280, 720] }, bsAd);
+  assert.equal(s.lm.length, 478 * 3);
+  assert.deepEqual([...s.lm.slice(0, 3)], [0, 0.5, -0.0123]); assert.equal(s.lm[3 * 477], 0.477);
+  assert.deepEqual([...s.lmK], [640, 360, 100, 50, 640, 360, 1280, 720]);
+  assert.equal(KareKayit.satir({ ...l, lm, lmK: [640, 360] }, bsAd, {}, { lm: false }).lm, undefined);
+  const az = KareKayit.satir({ ...l, lm: lm.slice(0, 468), lmK: [640, 360] }, bsAd);
+  assert.equal(az.lm, null); assert.equal(az.lmK, null);
+  assert.equal(KareKayit.satir(l, bsAd).lm, null);   // lm yoksa null (uydurma yok)
+}
 r = KareKayit.satir({ t: 1, ep: 5, vm: null, yok: true }, bsAd);
 assert.deepEqual(JSON.parse(JSON.stringify(r)), { kt: 1, ep: 5, ct: null, pf: null, q: null, yok: 1 });
 

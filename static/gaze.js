@@ -501,7 +501,9 @@ class GazeTracker {
       const bsAll = bs ? Object.fromEntries(bs.map((c) => [c.categoryName, c.score])) : null;
       // yuz2d: GazeLab baş pozu sınırları için burun ucu (1) ve dış göz köşeleri arası (33-263) uzaklık, video pikseli
       const yuz2d = { nx: p[1][0], ny: p[1][1], size: Math.hypot(p[263][0] - p[33][0], p[263][1] - p[33][1]) };
-      this.latest = { t, ep, vm, raw, blink, open: (ro + lo) / 2, eyes, pose3, bs: bsAll, yuz2d, irisMm: { sag: gzIrisMm(p, GZ.EYE_R), sol: gzIrisMm(p, GZ.EYE_L) } };
+      this.latest = { t, ep, vm, raw, blink, open: (ro + lo) / 2, eyes, pose3, bs: bsAll, yuz2d, irisMm: { sag: gzIrisMm(p, GZ.EYE_R), sol: gzIrisMm(p, GZ.EYE_L) },
+                      // kare kaydı için ham yüz noktaları (MediaPipe 478, işlenen karede normalize) ve o karenin boyutu + kırpması
+                      lm, lmK: kirp ? [w, h, kirp.x0, kirp.y0, kirp.cw, kirp.ch, kirp.vw, kirp.vh] : [w, h] };
       // İşçi hesapladıysa (işçi yolu) onunki; yoksa ana iş parçacığında (ana yol)
       if (qIsci !== undefined) this.latest.q = qIsci;
       else { try { this.latest.q = this._kalite(src, p, w, h); } catch { this.latest.q = null; } }

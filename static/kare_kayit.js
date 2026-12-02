@@ -6,7 +6,10 @@
 //  [yüz parlaklık, kontrast, sol-sağ farkı, netlik, aşırı %, az %, göz şeridi parlaklık, göz şeridi aşırı %],
 //  b = kırpma, ac = göz açıklığı, raw = ham vektör, p3 = [yaw,pitch,roll,dist,tx,ty,tz], bs = blendshape (bsAd sırası),
 //  ir = iris mm [sağ, sol], y2 = [burun x, y, göz köşesi arası] video px, wg = WebGazer göz yaması, ku = göz küresi açıları,
-//  re = göz kesiti (yalnız hesaplandıysa), yok = 1 → bu karede yüz bulunamadı (öznitelik yok)
+//  re = göz kesiti (yalnız hesaplandıysa), yok = 1 → bu karede yüz bulunamadı (öznitelik yok),
+//  lm = MediaPipe yüz noktaları düz dizi [x0,y0,z0, x1,y1,z1, ...] (478 nokta; x,y modele giden karede 0-1, z MediaPipe göreli derinlik),
+//  lmK = o karenin boyutu [w, h] ya da kırpma/yakınlaştırma varsa [w, h, x0, y0, cw, ch, vw, vh] (tam video karesine çevirmek için:
+//  X = (x0 + x·cw) / vw); ortak modelde sonradan yeni öznitelik hesaplanabilsin diye (kullanıcı kararı 02.12.2026)
 (function (G) {
   const yuv = (v, d) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(d));
   const dizi = (a, d) => (Array.isArray(a) || ArrayBuffer.isView(a) ? Array.from(a, (v) => yuv(v, d)) : null);
@@ -24,6 +27,11 @@
       y2: l.yuz2d ? [yuv(l.yuz2d.nx, 1), yuv(l.yuz2d.ny, 1), yuv(l.yuz2d.size, 1)] : null,
       wg: dizi(l.wgp, 1), ku: dizi(l.kure, 4) });
     if (secenek.re !== false) r.re = dizi(l.re, 3);
+    if (secenek.lm !== false) {
+      const L = l.lm;
+      r.lm = L && L.length >= 478 ? L.flatMap((q) => [yuv(q.x, 4), yuv(q.y, 4), yuv(q.z, 4)]) : null;
+      r.lmK = r.lm ? dizi(l.lmK, 1) : null;
+    }
     return r;
   }
   // Kare akışı kalite sayacı (satırlardan): kare sayısı, yüzsüz kare, kareler arası süre (ort/sapma/en çok, ms; ep'den),

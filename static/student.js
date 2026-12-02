@@ -275,8 +275,8 @@ const DERS_BEDEN = { satirlar: [], EN_COK: 20000, tasma: 0 };
 function bedenEkle(r) { if (paused || kalCerceve || bitiyor) return; if (DERS_BEDEN.satirlar.length >= DERS_BEDEN.EN_COK) { DERS_BEDEN.satirlar.shift(); DERS_BEDEN.tasma++; } DERS_BEDEN.satirlar.push(r); }
 const DERS_KARE = { acik: params.get("kare") !== "0", tam: params.get("kare") !== "hafif", kareler: [], bsAd: null, tasma: 0, gonderilen: 0, hata: 0, suruyor: null };
 // Bellekte bekleyen en çok kare (gönderilemezse en eskisi atılır, tasma sayılır) ve tek istekteki en çok kare (sunucu sınırı 8 MB):
-// hafif satır ~1,4 KB, göz kesitli (tam) ~10 KB
-DERS_KARE.EN_COK = DERS_KARE.tam ? 3000 : 12000; DERS_KARE.PARTI = DERS_KARE.tam ? 300 : 1500;
+// hafif satır ~1,4 KB, tam (göz kesiti + 478 yüz noktası) ~23 KB → partide 150 kare ≈ 3,5 MB
+DERS_KARE.EN_COK = DERS_KARE.tam ? 3000 : 12000; DERS_KARE.PARTI = DERS_KARE.tam ? 150 : 1500;
 function dersKareBagla() {
   if (!gaze || !DERS_KARE.acik || !window.KareKayit) return;
   gaze.reKayit = DERS_KARE.tam;   // göz kesiti seçilen model kullanmasa da her karede hesaplanır (kayıt için)
@@ -288,7 +288,7 @@ function dersKareBagla() {
     const r = KareKayit.satir(l, DERS_KARE.bsAd, { off: o ? [Math.round(o.x), Math.round(o.y)] : null,
       g: tah ? [Math.round(tah.p[0]), Math.round(tah.p[1])] : null, gs: tah ? (tah.s ? 1 : 0) : null,
       // kontrol noktası sürerken: [hedef x, hedef y (pencere px), sıra, tür (ders_ici/ders_sonu), aşama (yerlesme/toplama)]; yoksa null
-      h: gaze.olcumHedef ? [gaze.olcumHedef.x, gaze.olcumHedef.y, gaze.olcumHedef.sira, gaze.olcumHedef.tur, gaze.olcumHedef.asama] : null }, { re: DERS_KARE.tam });
+      h: gaze.olcumHedef ? [gaze.olcumHedef.x, gaze.olcumHedef.y, gaze.olcumHedef.sira, gaze.olcumHedef.tur, gaze.olcumHedef.asama] : null }, { re: DERS_KARE.tam, lm: DERS_KARE.tam });
     if (DERS_KARE.kareler.length >= DERS_KARE.EN_COK) { DERS_KARE.kareler.shift(); DERS_KARE.tasma++; }   // gönderim sürerken tampon ayrı dizidir
     DERS_KARE.kareler.push(r); DERS_KALITE?.ekle(r);
   };
