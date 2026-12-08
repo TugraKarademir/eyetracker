@@ -121,7 +121,7 @@ async function sendMetrics() {
       const bf = window.BakisOlcum?.basFark(gaze?.report?.basRef, ham.pose3); if (bf) ham.basFark = bf; }   // kalibrasyondaki baş pozuna göre fark
     tiklamaHatalariGonder(ham?.pose3 || null);
     const govde = { code: CODE, sid: SID, attention: s.attention, energy: s.energy, emotion: s.emotion,
-      face: s.face, lookingAway: away, eyesClosed: s.eyesClosed, tabHidden: document.hidden, gaze: g, ekran: ekranBilgi(), kurulum, ...kal,
+      face: s.face, lookingAway: away, eyesClosed: s.eyesClosed, tabHidden: document.hidden, odakYok: !document.hasFocus(), gaze: g, ekran: ekranBilgi(), kurulum, ...kal,
       hse: ht ? { top: ht.name, p: ht.p, valence: hse.valence, arousal: hse.arousal } : null, ...(ham ? { ham } : {}) };
     const t = Date.now();
     // Yerel yedek (bellekte): gönderilen gövdenin aynısı + gönderim zamanı + sunucu yanıtı (başarısız gönderim de kalır)
@@ -212,6 +212,8 @@ function ekranKaydet() {
   console.log(`[PENCERE ${row.t}] tarayıcı ${e.vw}x${e.vh} | ekran ${e.sw}x${e.sh} | ölçek ${e.dpr}${e.fs ? " | tam ekran" : ""}${e.mobil ? " | dokunmatik/mobil" : ""}`, row);
 }
 addEventListener("resize", ekranKaydet); document.addEventListener("fullscreenchange", ekranKaydet); ekranKaydet();
+// Pencere odağı (başka uygulamaya/pencereye geçiş; sekme görünür kalabilir): öğretmen panelinde "tarayıcı değişti" için hemen bildirilir
+addEventListener("blur", () => { if (analyzer) sendMetrics(); }); addEventListener("focus", () => { if (analyzer) sendMetrics(); });
 document.addEventListener("visibilitychange", () => { if (analyzer) { analyzer.state.tabHidden = document.hidden; if (document.hidden) { analyzer.att = 0; analyzer.state.attention = 0; } sendMetrics(); } });
 
 $("#pauseBtn").onclick = () => {
@@ -275,7 +277,7 @@ const DERS_BEDEN = { satirlar: [], EN_COK: 20000, tasma: 0 };
 function bedenEkle(r) { if (paused || kalCerceve || bitiyor) return; if (DERS_BEDEN.satirlar.length >= DERS_BEDEN.EN_COK) { DERS_BEDEN.satirlar.shift(); DERS_BEDEN.tasma++; } DERS_BEDEN.satirlar.push(r); }
 const DERS_KARE = { acik: params.get("kare") !== "0", tam: params.get("kare") !== "hafif", kareler: [], bsAd: null, tasma: 0, gonderilen: 0, hata: 0, suruyor: null };
 // Bellekte bekleyen en çok kare (gönderilemezse en eskisi atılır, tasma sayılır) ve tek istekteki en çok kare (sunucu sınırı 8 MB):
-// hafif satır ~1,4 KB, tam (göz kesiti + 478 yüz noktası) ~23 KB → partide 150 kare ≈ 3,5 MB
+// hafif satır ~1,4 KB, tam (göz kesiti + 478 yüz noktası) ~23 KB → partide 150 kare ≈ 3,5 MB (3 sn'lik turda ~45 kare ≈ 1 MB)
 DERS_KARE.EN_COK = DERS_KARE.tam ? 3000 : 12000; DERS_KARE.PARTI = DERS_KARE.tam ? 150 : 1500;
 function dersKareBagla() {
   if (!gaze || !DERS_KARE.acik || !window.KareKayit) return;
@@ -296,6 +298,26 @@ function dersKareBagla() {
 // Tek gönderim turu: önce olaylar (ayrı istek: kare partisi sorun çıkarsa olaylar takılmasın), sonra kareler PARTI'lik istekler hâlinde.
 // Gönderilecek kareler tampondan ALINIR (yeni kareler boş tampona düşer); gönderilemeyenler tamponun başına geri konur.
 // Aynı anda tek tur (DERS_KARE.suruyor = sürmekte olan tur); ders sonu bunu bekleyip son turu yapar. Döner: hepsi gitti mi.
+// Gönderilmekte olan (uçuştaki) kareler/beden DERS_KARE.ucusta / DERS_BEDEN.ucusta'da durur: sayfa o anda kapanırsa yedeğe girer.
+const dersBaslik = () => ({ bsAd: DERS_KARE.bsAd, timeOrigin: Math.round(performance.timeOrigin), ekran: [screen.width, screen.height], pencere: [innerWidth, innerHeight],
+  dpr: devicePixelRatio, yazilim: DERS_YAZILIM, tasma: DERS_KARE.tasma, gozluk: gaze?.report?.gozluk ?? null, ekranBoyu: gaze?.report?.ekranBoyu ?? null,
+  model: gaze?.secim?.kod || (gaze?.model ? "biz" : null), kayma: gaze?.kaymaBilgi?.() || null });
+// Tarayıcı yedeği (static/ders_yedek.js): sekme gizlenince, sayfa kapanırken ve gönderim başarısız olunca bekleyen veri IndexedDB'ye
+// yazılır; bekleyen yoksa kayıt silinir. Sayfa yeniden açılınca saklı kayıtlar "yedekten" işaretli gönderilir.
+let DERS_YEDEK_VAR = false;
+function dersYedekYaz() {
+  if (!window.DersYedek || !CODE || !SID || !DERS_KARE.acik) return;
+  const r = DersYedek.kayit({ code: CODE, sid: SID, baslik: dersBaslik(), ucusta: DERS_KARE.ucusta, kareler: DERS_KARE.kareler,
+    beden: [...(DERS_BEDEN.ucusta || []), ...DERS_BEDEN.satirlar], olaylar: window.OlayGunlugu?.bekleyen(5000) || [] });
+  if (!r && !DERS_YEDEK_VAR) return;
+  DERS_YEDEK_VAR = !!r;
+  (r ? DersYedek.yaz(r) : DersYedek.sil(DersYedek.anahtar(CODE, SID))).catch(() => {});
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) dersYedekYaz(); });
+addEventListener("pagehide", dersYedekYaz);
+setTimeout(() => window.DersYedek?.gonder(DERS_KARE.PARTI).then((o) => {
+  if (o.gonderilen || o.atilan || o.kalan) window.OlayGunlugu?.ekle("yedekGonderim", o);
+}).catch(() => {}), 3000);
 function dersVeriGonder() {
   if (DERS_KARE.suruyor) return DERS_KARE.suruyor;
   if (!CODE || !SID) return Promise.resolve(true);
@@ -308,30 +330,33 @@ function dersVeriGonder() {
     }
     let Bd = DERS_BEDEN.satirlar; DERS_BEDEN.satirlar = [];
     if (Bd.length) {
-      try { while (Bd.length) { const P = Bd.slice(0, 3000); await api("/api/ders-veri", { code: CODE, sid: SID, beden: P }); Bd = Bd.slice(P.length); } }
+      try { while (Bd.length) { DERS_BEDEN.ucusta = Bd; const P = Bd.slice(0, 3000); await api("/api/ders-veri", { code: CODE, sid: SID, beden: P }); Bd = Bd.slice(P.length); } }
       catch { tamam = false; }
+      DERS_BEDEN.ucusta = null;
       if (Bd.length) { const T = Bd.concat(DERS_BEDEN.satirlar), f = Math.max(0, T.length - DERS_BEDEN.EN_COK); DERS_BEDEN.tasma += f; DERS_BEDEN.satirlar = f ? T.slice(f) : T; }
     }
     let K = DERS_KARE.kareler; DERS_KARE.kareler = [];
-    const baslik = { bsAd: DERS_KARE.bsAd, timeOrigin: Math.round(performance.timeOrigin), ekran: [screen.width, screen.height], pencere: [innerWidth, innerHeight],
-      dpr: devicePixelRatio, yazilim: DERS_YAZILIM, tasma: DERS_KARE.tasma, gozluk: gaze?.report?.gozluk ?? null,
-      model: gaze?.secim?.kod || (gaze?.model ? "biz" : null), kayma: gaze?.kaymaBilgi?.() || null };
+    const baslik = dersBaslik();
     try {
       while (K.length) {
+        DERS_KARE.ucusta = K;
         const P = K.slice(0, DERS_KARE.PARTI);
         await api("/api/ders-veri", { code: CODE, sid: SID, baslik, kareler: P });
         K = K.slice(P.length); DERS_KARE.gonderilen += P.length;
       }
     } catch { tamam = false; DERS_KARE.hata++; }
+    DERS_KARE.ucusta = null;
     if (K.length) {   // gönderilemeyenler geri (eski önce); sınır aşılırsa en eskiler atılır
       const B = K.concat(DERS_KARE.kareler), fazla = Math.max(0, B.length - DERS_KARE.EN_COK);
       DERS_KARE.tasma += fazla; DERS_KARE.kareler = fazla ? B.slice(fazla) : B;
     }
+    if (!tamam || DERS_YEDEK_VAR) dersYedekYaz();   // başarısızsa sakla; önceden saklanmışsa güncelle (her şey gittiyse silinir)
     return tamam;
   })().finally(() => { DERS_KARE.suruyor = null; });
   return DERS_KARE.suruyor;
 }
-setInterval(dersVeriGonder, 10000);
+// 3 sn'de bir (kullanıcı kararı 08.12.2026; önceden 10 sn): sekme kapanınca kaybolabilecek veri en çok ~3 sn'lik (o da yedeğe yazılır)
+setInterval(dersVeriGonder, 3000);
 // Kare akışı kalitesi: dakikada bir olay ("kalite": kare, yüzsüz %, kareler arası süre ort/sapma/en çok, işlenmeden geçen kamera karesi)
 const DERS_KALITE = window.KareKayit?.kaliteSayaci?.() || null;
 setInterval(() => { if (DERS_KALITE && !paused) { const q = DERS_KALITE.al(true); if (q.kare) window.OlayGunlugu?.ekle("kalite", q); } }, 60000);
@@ -416,12 +441,60 @@ setInterval(async () => {
       const k = gzKontrolKarar(m, gaze.kayma);
       if (k.birak) { m.secimBirakildi = { kod: gaze.secimBirak(k.neden), neden: k.neden }; continue; }
       if (k.kaymaSifirla) { m.kaymaSifirlandi = { onceki: gaze.kaymaBilgi(), neden: k.neden }; gaze.kaymaSifirla(); }
-      m.kaymaSonra = gaze.kaymaNoktadan(m.hedef[0] - sec.ort[0], m.hedef[1] - sec.ort[1]);
+      const so = gaze.olcekli(sec.ort);   // konum düzeltmesi ölçeği varsa kayma ölçekli tahmine göre öğrenilir
+      m.kaymaSonra = gaze.kaymaNoktadan(m.hedef[0] - so[0], m.hedef[1] - so[1]);
     }
     olcumGonder(L);
   } catch (e) { console.warn("ders içi kontrol", e); }
   finally { olcumSuruyor = false; olcumSonraki = Date.now() + OLCUM_DK * 60000; }
 }, 5000);
+// ================================================================ konum değişince bakış düzeltmesi (static/konum_duzelt.js)
+// Kullanıcı kararı 08.12.2026: sandalye/konum değişince dakikalık noktayı beklemeden önce 1 nokta; seçilen modelin düzeltmesiz hatası
+// BES_PX'ten büyükse hemen 5 nokta ile ölçek + kaydırma. Eski konumun kayma/ölçeği yeni konumda geçersiz: önce sıfırlanır.
+// Olaylar (konum, konumSonuc) ders_olay'a, ölçümler (tur konum_1 / konum_5) ders_olcum'a yazılır.
+let konumD = null;
+const pozAl = () => { const p = gaze?.latest?.pose3; return p ? { yaw: p.yaw, pitch: p.pitch, dist: p.dist } : null; };
+setInterval(() => {
+  const KD = window.KonumDuzelt;
+  if (!bakisHazir() || kalCerceve) { konumD = null; return; }   // kalibrasyon/yeniden yükleme: yeni konum referansı sonra kurulur (eski konuma göre tetiklemesin)
+  if (!KD || !OLCUM_DK || olcumSuruyor || bitiyor || paused || document.hidden) { if (konumD) konumD.asimT = null; return; }
+  const r = KD.izle(konumD, pozAl(), Date.now());
+  konumD = r.d;
+  if (r.tetik) konumDuzelt(r.tetik);
+}, 1000);
+async function konumDuzelt(tetik) {
+  const KD = window.KonumDuzelt, OG = window.OlayGunlugu;
+  olcumSuruyor = true;
+  try {
+    OG?.ekle("konum", { fark: tetik.fark, ref: tetik.ref, poz: tetik.poz });
+    gaze.kaymaSifirla(); gaze.olcekSifirla();
+    const L1 = await BO.kontrol(gaze, [[0.5, 0.5]], "konum_1", () => "📐 Konumunuz değişti: bu noktaya bakın");
+    const m = L1[0];
+    if (m) {
+      m.konum = { fark: tetik.fark, ref: tetik.ref, poz: tetik.poz };
+      const sec = m.secim;
+      if (sec?.ort && sec.n >= 5 && gaze.secim) {
+        const k = gzKontrolKarar(m, gaze.kayma);
+        if (k.birak) m.secimBirakildi = { kod: gaze.secimBirak(k.neden), neden: k.neden };
+        else { const so = gaze.olcekli(sec.ort); m.kaymaSonra = gaze.kaymaNoktadan(m.hedef[0] - so[0], m.hedef[1] - so[1]); }
+      }
+    }
+    let L5 = null, o = null;
+    if (gaze.secim && m?.secim?.dogruluk > KD.ESIK.BES_PX) {
+      L5 = await BO.kontrol(gaze, BO.O.SON, "konum_5", (i, n) => `📐 Konum düzeltmesi ${i + 1}/${n}: noktaya bakın`);
+      o = KD.olcekUydur(L5.filter((x) => x.secim?.ort).map((x) => ({ hedef: x.hedef, ort: x.secim.ort, n: x.secim.n })));
+      if (o) { gaze.kaymaSifirla(); gaze.olcekAyarla(o); }
+      const son = L5[L5.length - 1];
+      if (son) { son.olcek = o; son.olcekNeden = o ? null : "yetersiz nokta (en az 4 nokta, her biri en az 5 kare)"; son.kaymaSonra = gaze.kaymaBilgi(); }
+    }
+    olcumGonder([...L1, ...(L5 || [])]);
+    OG?.ekle("konumSonuc", { once: m?.secim?.dogruluk ?? null, bes: !!L5, olcek: o, kayma: gaze.kaymaBilgi() });
+  } catch (e) { console.warn("konum düzeltmesi", e); }
+  finally {
+    olcumSuruyor = false; olcumSonraki = Date.now() + OLCUM_DK * 60000;
+    const p = pozAl(); if (konumD && p) { konumD.ref = p; konumD.asimT = null; }   // yeni konum referans
+  }
+}
 async function dersSonuKontrolu() {
   while (olcumSuruyor) await new Promise((r) => setTimeout(r, 200));   // süren ders içi nokta bitsin
   if (!BO) return;

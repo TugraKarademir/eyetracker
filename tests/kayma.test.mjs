@@ -10,8 +10,11 @@ const kod = fs.readFileSync(new URL("../static/gaze.js", import.meta.url), "utf8
 const gz = kod.slice(kod.indexOf("const GZ = {"), kod.indexOf("};", kod.indexOf("const GZ = {")) + 2);
 const fn = kod.slice(kod.indexOf("function gzKaymaGuncelle"), kod.indexOf("function gzSecimOz"));
 const ctx = vm.createContext({ Math, Number });
-vm.runInContext(gz + "\n" + fn + "\nthis.G = GZ; this.guncelle = gzKaymaGuncelle; this.bos = gzKaymaBos; this.karar = gzKontrolKarar;", ctx);
-const { G, guncelle, bos, karar } = ctx;
+vm.runInContext(gz + "\n" + fn + "\nthis.G = GZ; this.guncelle = gzKaymaGuncelle; this.bos = gzKaymaBos; this.karar = gzKontrolKarar; this.olcek = gzOlcekUygula;", ctx);
+const { G, guncelle, bos, karar, olcek } = ctx;
+// Konum düzeltmesi ölçeği (08.12): null → aynen; a·p + b
+assert.deepEqual([...olcek(null, [10, 20])], [10, 20]);
+assert.deepEqual([...olcek({ ax: 2, bx: 5, ay: 0.5, by: -10 }, [10, 20])], [25, 0]);
 
 // 1)
 let k = guncelle(bos(), 90, -60);
@@ -48,5 +51,11 @@ r = karar(satir(233, 191, 485), kay);                              // kayma hata
 assert.equal(r.kaymaSifirla, true); assert.equal(r.birak, false);
 assert.equal(karar(satir(233, 191, 120), kay).kaymaSifirla, false);   // kayma işe yaradı: kalsın
 assert.equal(karar(satir(233, 191, 485), bos()).kaymaSifirla, false); // kayma yokken sıfırlanacak bir şey yok
+// Konum düzeltmesi ölçeği varken (08.12) karar ölçekli seçilen tahmine göre: ham 400 px ama ölçekli 60 px → bırakılmaz
+const olc = (ham, olcekli, ana, gos) => ({ ...satir(ham, ana, gos), secimOlcekli: { dogruluk: olcekli, n: 12 } });
+assert.equal(karar(olc(400, 60, 150, 60), bos()).birak, false);
+assert.equal(karar(olc(400, 380, 150, 380), bos()).birak, true);              // ölçekli de kötü: bırakılır
+assert.equal(karar(olc(400, 60, 150, 90), { x: 5, y: 5, n: 3 }).kaymaSifirla, true);   // kayma ölçekliyi 60 → 90 büyüttü
+assert.equal(karar(olc(400, 60, 150, 55), { x: 5, y: 5, n: 3 }).kaymaSifirla, false);
 assert.equal(karar({}, kay).birak, false); assert.equal(karar(null, kay).kaymaSifirla, false);
 console.log("kayma: tamam");

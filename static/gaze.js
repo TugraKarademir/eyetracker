@@ -148,14 +148,19 @@ function gzKaymaGuncelle(kay, ex, ey, guvenilir = false) {
   return { x: sin(med(son.map((e) => e[0])) * w), y: sin(med(son.map((e) => e[1])) * w), n: son.length, son };
 }
 const gzKaymaBos = () => ({ x: 0, y: 0, n: 0, son: [] });
+// Konum düzeltmesi ölçeği (static/konum_duzelt.js olcekUydur; 08.12): seçilen model tahminine kaymadan önce p' = a·p + b. Saf işlev.
+const gzOlcekUygula = (o, p) => (o ? [o.ax * p[0] + o.bx, o.ay * p[1] + o.by] : p);
 // Ders içi kontrol noktası sonucuna göre güvenlik ağı kararı (saf işlev). m: bakis_olcum.js kontrol satırı (secim/ana/gosterilen:
 // { dogruluk, n, ort }), kay: o anki kayma. Döner { birak, kaymaSifirla, neden }:
 //  birak: seçilen model düzeltmesiz bile hem SECIM_BIRAK_PX'ten hem ana modelin SECIM_BIRAK_KAT katından kötü → ana modele dön
 //  kaymaSifirla: öğrenilmiş kayma bu noktada gösterilen tahmini düzeltmesizden KÖTÜ yaptıysa (hata her yerde aynı yönde değil;
 //    27.11: kayma +600 px'e çıkıp hatayı 677 → 776 px'e büyüttü) eski kayma atılır, yalnız bu noktadan yeniden başlanır
+//  Konum düzeltmesi ölçeği varken (secimOlcekli; 08.12) karar ölçekli seçilen tahmine göre verilir: ölçek ham hatayı düzeltmişken
+//  model bırakılmaz, kayma da ölçekli (kaymasız) hataya göre değerlendirilir.
 function gzKontrolKarar(m, kay) {
-  const sec = m?.secim?.dogruluk, ana = m?.ana?.dogruluk, gos = m?.gosterilen?.dogruluk, ok = Number.isFinite;
-  if (!ok(sec) || !(m.secim.n >= 5)) return { birak: false, kaymaSifirla: false, neden: null };
+  const S = m?.secimOlcekli && Number.isFinite(m.secimOlcekli.dogruluk) ? m.secimOlcekli : m?.secim;
+  const sec = S?.dogruluk, ana = m?.ana?.dogruluk, gos = m?.gosterilen?.dogruluk, ok = Number.isFinite;
+  if (!ok(sec) || !(S.n >= 5)) return { birak: false, kaymaSifirla: false, neden: null };
   if (ok(ana) && sec > GZ.SECIM_BIRAK_PX && sec > GZ.SECIM_BIRAK_KAT * ana)
     return { birak: true, kaymaSifirla: false, neden: `seçilen model ${sec} px, ana model ${ana} px` };
   const sifirla = !!(kay && kay.n > 0 && ok(gos) && gos > sec);
@@ -287,7 +292,7 @@ class GazeTracker {
     // WebGazer yöntemi: aynı karelerden, aynı kalibrasyon noktalarıyla eğitilen ikinci model (ayrı kütüphane çalışmaz)
     this.wgModel = null; this.wgClickF = []; this.wgClickY = []; this.wgPoint = null;
     // secim: bakış testinden aktarılan model (gzSecimYukle); yoksa ana model. Tıklamayla öğrenme yalnız ana modeli günceller.
-    this.secim = null; this.secimSon = []; this.secimSay = { ok: 0, yok: 0 }; this.kayma = gzKaymaBos(); this.tikHatalar = [];
+    this.secim = null; this.secimSon = []; this.secimSay = { ok: 0, yok: 0 }; this.kayma = gzKaymaBos(); this.olcek = null; this.tikHatalar = [];
     this.wfx = new OneEuro(); this.wfy = new OneEuro(); this.wgAssigner = new RegionAssigner();
     this.point = null; this.region = null; this.stale = false;
     this.win = { n: 0, counts: {}, pts: [], scr: [], wgN: 0, wgCounts: {} };
@@ -561,7 +566,10 @@ class GazeTracker {
       } else { this.secimSon = []; this.secimSay.yok++; }
     }
     this.hist.push({ t, f, p: [px, py], w: wgp, s: secimOk }); if (this.hist.length > 60) this.hist.shift();   // p: düzeltmesiz
-    if (secimOk && this.kayma.n) { px += this.kayma.x; py += this.kayma.y; }   // ders tıklamalarından öğrenilen kayma (yalnız seçilen model)
+    if (secimOk) {
+      [px, py] = this.olcekli([px, py]);   // konum değişince 5 noktadan uydurulan ölçek (yalnız seçilen model)
+      if (this.kayma.n) { px += this.kayma.x; py += this.kayma.y; }   // ders tıklamalarından öğrenilen kayma (yalnız seçilen model)
+    }
     const o = this._off();
     const x = this.fx.f(px, t) - o.x, y = this.fy.f(py, t) - o.y;   // pencere (CSS px) koordinatı
     this.point = [x, y];
@@ -710,7 +718,7 @@ class GazeTracker {
     this.model = GazeModel.from(d.model); this.geom = d.geom; this.report = d.report;
     if (d.report.zoom > 1.01) this.setZoom(d.report.zoom, d.report.zoomC);   // bakış testinin kamera ayarındaki yakınlaştırma
     this.wgModel = d.wgModel ? GazeModel.from(d.wgModel) : null; this.wgClickF = []; this.wgClickY = [];
-    this.secim = null; this.secimSon = []; this.secimSay = { ok: 0, yok: 0 }; this.kayma = gzKaymaBos();
+    this.secim = null; this.secimSon = []; this.secimSay = { ok: 0, yok: 0 }; this.kayma = gzKaymaBos(); this.olcek = null;
     if (d.secim) {
       try { this.secim = gzSecimYukle(d.secim); } catch { this.secim = null; }
       this._klog(this.secim ? `aktarılan model: ${this.secim.ad} (${this.secim.kod}) — ${this.secim.gerekce || ""}` : `aktarılan model (${d.secim.kod}) yüklenemedi (gereken betik yok): ana model kullanılıyor`);
@@ -725,17 +733,21 @@ class GazeTracker {
   // Ders içi kontrol noktası: hedef − seçilen modelin düzeltmesiz ortalaması (ekran px) kaymaya güvenilir örnek olarak girer
   kaymaNoktadan(ex, ey) { if (this.secim) this.kayma = gzKaymaGuncelle(this.kayma, ex, ey, true); return this.kaymaBilgi(); }
   kaymaSifirla() { this.kayma = gzKaymaBos(); }
+  // Konum düzeltmesi: ölçek yalnız seçilen model varken uygulanır (ana modele düşüldüyse null kalır)
+  olcekAyarla(o) { this.olcek = this.secim && o ? { ax: o.ax, bx: o.bx, ay: o.ay, by: o.by } : null; return this.olcek; }
+  olcekSifirla() { this.olcek = null; }
+  olcekli(p) { return gzOlcekUygula(this.olcek, p); }
   // Güvenlik ağı: seçilen model bırakılır, ders ana modelle sürer (sayfa yenilenirse kayıtlı seçim yeniden yüklenir ve kural yeniden işler)
   secimBirak(neden) {
     if (!this.secim) return null;
     const kod = this.secim.kod;
-    this.secim = null; this.secimSon = []; this.kayma = gzKaymaBos();
+    this.secim = null; this.secimSon = []; this.kayma = gzKaymaBos(); this.olcek = null;
     this.secimBirakildi = { kod, neden, t: Date.now() };
     this._klog?.(`aktarılan model bırakıldı (${kod}): ${neden} → ana model kullanılıyor`);
     return kod;
   }
   tikAl() { const L = this.tikHatalar; this.tikHatalar = []; return L; }
-  kaymaBilgi() { return this.secim ? { x: Math.round(this.kayma.x), y: Math.round(this.kayma.y), n: this.kayma.n } : null; }
+  kaymaBilgi() { return this.secim ? { x: Math.round(this.kayma.x), y: Math.round(this.kayma.y), n: this.kayma.n, olcek: this.olcek || null } : null; }
   learnClick(e) {
     this._learnOffset(e);
     if (!this.model || !this.model.F || this.calibrating || this.stale) return;
@@ -747,7 +759,7 @@ class GazeTracker {
     if (W.length >= 2) {
       const ort = (L, f) => (L.length ? [0, 1].map((k) => Math.round(L.reduce((s, h) => s + f(h)[k], 0) / L.length)) : null);
       const S = W.filter((h) => h.s), ana = ort(W, (h) => this.model.predict(h.f)), sec = ort(S, (h) => h.p);
-      const gos = sec ? [sec[0] + Math.round(kay0.x), sec[1] + Math.round(kay0.y)] : ana;
+      const so = sec ? this.olcekli(sec) : null, gos = so ? [Math.round(so[0] + kay0.x), Math.round(so[1] + kay0.y)] : ana;
       const hata = (q) => (q ? Math.round(Math.hypot(q[0] - e.screenX, q[1] - e.screenY)) : null);
       const hedefEl = e.target?.closest?.("button,a,input,label,[id]");
       this.tikHatalar.push({ t: Date.now(), tik: [Math.round(e.screenX), Math.round(e.screenY)], kare: W.length, model: this.secim?.kod || "biz",
@@ -758,7 +770,7 @@ class GazeTracker {
     if (this.secim) {   // seçilen modelin kayma düzeltmesi (ana modelin tıklamayla öğrenmesinden bağımsız)
       const R = W.filter((h) => h.s);
       if (R.length >= 2) {
-        const p = [0, 1].map((k) => R.reduce((s, h) => s + h.p[k], 0) / R.length);
+        const p = this.olcekli([0, 1].map((k) => R.reduce((s, h) => s + h.p[k], 0) / R.length));   // ölçek varsa ölçekli tahmine göre
         this.kayma = gzKaymaGuncelle(this.kayma, e.screenX - p[0], e.screenY - p[1]);
       }
     }

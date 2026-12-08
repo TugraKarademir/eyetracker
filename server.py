@@ -330,6 +330,9 @@ HX, HY = 32, 18             # materyal ısı haritası çözünürlüğü (16:9)
 HEAT_DECAY = 0.92           # canlı ısı haritası saniyelik sönüm (~8 sn yarı ömür)
 
 LOCK = threading.RLock()
+# Sunucunun kendisinin gördüğü öğrenci olayları (çıkış/dönüş): LOCK altında kuyruğa konur, dosyaya ticker LOCK dışında yazar
+# (dosya kilidi TESTLOG_LOCK, LOCK'tan önce alınabildiği için LOCK tutulurken alınmaz)
+SUNUCU_OLAY = queue.Queue()
 
 _ADMIN_KEY = None
 
@@ -416,7 +419,9 @@ def public_student(s, t):
         "energy": round(m["energy"]) if isinstance(m.get("energy"), (int, float)) else None,
         "emotion": m.get("emotion", "notr"), "face": m.get("face", False),
         "lookingAway": m.get("lookingAway", False), "eyesClosed": m.get("eyesClosed", False),
-        "tabHidden": m.get("tabHidden", False), "hand": s["hand"],
+        "tabHidden": m.get("tabHidden", False), "odakYok": m.get("odakYok", False),
+        "ayriSn": round(t - s["ayri_since"]) if s.get("ayri_since") and online else None,   # sekme gizli / odak başka yerde, kaç sn'dir
+        "hand": s["hand"],
         "lowFor": round(t - s["low_since"]) if s["low_since"] else 0,
         "gazeCal": m.get("gazeCal", False), "gazeRegion": m.get("gazeRegion"),
         "materialPct": material_pct(s["samples"][-30:]),
@@ -424,7 +429,67 @@ def public_student(s, t):
         "hse": m.get("hse"),
         "bakisTesti": s.get("bakis"),
         "cihazOz": cihaz_ozet(s.get("kurulum")),
+        "veri": veri_ozet(s.get("veri"), t), "katilimci": s.get("katilimci"), "cikisN": s.get("cikis_n", 0),
     }
+
+
+def veri_ozet(v, t):
+    """Öğretmen paneli için ders verisi akışı: gelen kare/olay sayıları ve son partiden bu yana geçen saniye. Hiç gelmediyse None."""
+    if not isinstance(v, dict):
+        return None
+    yas = lambda k: round(t - v[k]) if isinstance(v.get(k), (int, float)) else None
+    return {"kare": v.get("kare", 0), "lm": v.get("lm", 0), "re": v.get("re", 0), "yuzsuz": v.get("yuzsuz", 0),
+            "olay": v.get("olay", 0), "beden": v.get("beden", 0), "parti": v.get("parti", 0), "yedekten": v.get("yedekten", 0),
+            "kareYas": yas("sonKare"), "olayYas": yas("sonOlay"), "bedenYas": yas("sonBeden")}
+
+
+GOZLUK_DEGER = ("yok", "gozluk", "lens", "belirtmedi")
+
+
+def temiz_ekran_boyu(e):
+    """Bakış testinde sorulan fiziksel ekran boyutu (static/ekran_boyu.js). yontem: kart | inc | bilmiyorum; sayılar aralık dışıysa None."""
+    if not isinstance(e, dict) or e.get("yontem") not in ("kart", "inc", "bilmiyorum"):
+        return None
+
+    def sayi(v, lo, hi):
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and lo <= v <= hi
+        return round(float(v), 3) if ok else None
+    return {"yontem": e["yontem"], "inc": sayi(e.get("inc"), 5, 100), "kartInc": sayi(e.get("kartInc"), 5, 100),
+            "pxMm": sayi(e.get("pxMm"), 0.5, 50), "kaynak": e.get("kaynak") if e.get("kaynak") in ("bu_oturum", "kayitli") else None}
+
+
+def katilimci_guncelle(s, gozluk, ekran_boyu):
+    """Öğrencinin gözlük cevabı ve ekran boyutu (bakış testi kaydından ya da ders verisi başlığından). Geçersiz değer eskisini silmez."""
+    k = s.setdefault("katilimci", {})
+    if gozluk in GOZLUK_DEGER:
+        k["gozluk"] = gozluk
+    e = temiz_ekran_boyu(ekran_boyu)
+    if e:
+        k["ekranBoyu"] = e
+
+
+def veri_durum_guncelle(s, t, K, O, Bd, bas, yedekten):
+    """/api/ders-veri partisinden sonra öğrencinin veri akışı sayaçları (öğretmen panelinde 'veri geliyor mu')."""
+    v = s.setdefault("veri", {})
+    for a in ("kare", "lm", "re", "yuzsuz", "olay", "beden", "parti", "yedekten"):
+        v.setdefault(a, 0)
+    if K:
+        v["kare"] += len(K)
+        v["lm"] += sum(1 for k in K if k.get("lm"))
+        v["re"] += sum(1 for k in K if k.get("re"))
+        v["yuzsuz"] += sum(1 for k in K if k.get("yok"))
+        v["sonKare"] = t
+    if O:
+        v["olay"] += len(O)
+        v["sonOlay"] = t
+    if Bd:
+        v["beden"] += len(Bd)
+        v["sonBeden"] = t
+    v["parti"] += 1
+    if yedekten:
+        v["yedekten"] += 1
+    if isinstance(bas, dict):
+        katilimci_guncelle(s, bas.get("gozluk"), bas.get("ekranBoyu"))
 
 
 def cihaz_ozet(k):
@@ -619,7 +684,7 @@ def ogrenci_ayrinti(s, t):
         "scrSon": s.get("scr_son", []),
         "kurulum": s.get("kurulum"), "kal": s.get("kal"),
         "hands": s["hand_count"], "messages": s["chat_count"], "reactions": s["reactions"],
-        "metrics": {k: s["metrics"].get(k) for k in ("face", "lookingAway", "eyesClosed", "tabHidden", "hse")},
+        "metrics": {k: s["metrics"].get(k) for k in ("face", "lookingAway", "eyesClosed", "tabHidden", "odakYok", "hse")},
     }
 
 
@@ -725,6 +790,16 @@ def record_metrics(cls, s, m, t, gaze=None):
     if t - s["last_seen"] >= OFFLINE_AFTER:
         s["low_since"] = None
         s["low_alerted"] = False
+    ayri = bool(m.get("tabHidden") or m.get("odakYok"))
+    if not ayri:
+        s["ayri_since"] = None
+    elif not s.get("ayri_since"):
+        s["ayri_since"] = t
+    if not s.get("demo"):
+        if s.get("cikti") is not None:   # sunucu çıkış yazmıştı: nabız geri geldi
+            SUNUCU_OLAY.put((cls["code"], s["id"], [int(t * 1000), "donus", {"boslukSn": round(t - s["cikti"], 1)}]))
+            s["cikti"] = None
+        s["nabiz"] = True
     m["gazeCal"] = gaze is not None
     m["gazeRegion"] = gaze["region"] if gaze else None
     s["metrics"] = m
@@ -798,6 +873,7 @@ def ticker():
                     continue
                 move_focus(cls)
                 simulate_demo(cls, t)
+                cikis_tespit(cls, t)
                 cls["heat_live"] = [v * HEAT_DECAY for v in cls["heat_live"]]
                 cls["heat_demo"] = [v * HEAT_DECAY for v in cls["heat_demo"]]
                 agg = aggregate(cls, t)
@@ -809,6 +885,43 @@ def ticker():
                                             "emotions": agg["emotions"],
                                             "material": agg["gaze"]["onMaterial"]})
                 push(cls, snapshot(cls, t), role="teacher")
+        sunucu_olay_yaz()
+
+
+def cikis_tespit(cls, t):
+    """Öğrenci tarayıcısı kapanırken çıkışı güvenilir gönderemez; sunucu 2 sn'lik metrik nabzının OFFLINE_AFTER sn kesildiğini görünce
+    'cikis_sunucu' olayı yazar (zamanı = son nabız). Bir kez yazılır; nabız dönünce record_metrics 'donus' yazar. Demo hariç. LOCK altında."""
+    for s in cls["students"].values():
+        if s.get("demo") or not s.get("nabiz") or s.get("cikti") is not None or t - s["last_seen"] < OFFLINE_AFTER:
+            continue
+        s["cikti"] = s["last_seen"]
+        s["cikis_n"] = s.get("cikis_n", 0) + 1
+        SUNUCU_OLAY.put((cls["code"], s["id"], [int(s["last_seen"] * 1000), "cikis_sunucu",
+                                                {"esikSn": OFFLINE_AFTER, "tespitEp": int(t * 1000)}]))
+
+
+def sunucu_olay_yaz():
+    """Kuyruktaki sunucu olaylarını öğrencinin ders_olay dosyasına ekler (kaynak: sunucu). LOCK tutulmadan çağrılır."""
+    grup = {}
+    while True:
+        try:
+            ders, sid, o = SUNUCU_OLAY.get_nowait()
+        except queue.Empty:
+            break
+        grup.setdefault((ders, sid), []).append(o)
+    if not grup:
+        return
+    yol = os.path.join(TEST_DIR, "ders_olay")
+    try:
+        os.makedirs(yol, exist_ok=True)
+        with TESTLOG_LOCK:
+            for (ders, sid), O in grup.items():
+                if not re.fullmatch(r"s_[0-9a-f]{4,40}", sid or ""):
+                    continue
+                with open(os.path.join(yol, f"{ders}_{sid}.jsonl"), "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"sunucuT": now(), "sunucuSurum": SURUM, "kaynak": "sunucu", "olaylar": O}, ensure_ascii=False) + "\n")
+    except OSError as e:
+        print("Sunucu olayı yazılamadı:", e)
 
 
 def persist(cls):
@@ -1318,6 +1431,8 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             kayit.bakis_testi_yaz(KAYIT, ders, sid, t, ad, "bitti" if bitti else "ara", gl_acc, model)
             s = CLASSES.get(ders, {}).get("students", {}).get(sid)
+            if s is not None and isinstance(b.get("katilimci"), dict):
+                katilimci_guncelle(s, b["katilimci"].get("gozluk"), b["katilimci"].get("ekranBoyu"))
             eski = s.get("bakis") if s is not None else None
             if s is not None and not (not bitti and eski and eski.get("dosya") == ad and eski.get("durum") in ("bitti", "bitmedi")):
                 s["bakis"] = {"durum": ("bitti" if model else "bitmedi") if bitti else "suruyor",
@@ -1430,6 +1545,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.err("beden: nesne dizisi bekleniyor (en çok 5000)")
         if not K and not O and not Bd:
             return self.err("boş parti")
+        yedekten = b.get("yedekten") is True   # sayfa kapanırken tarayıcıda saklanıp sonra gönderilen parti (aynı kare iki kez gelebilir: ep ile ayıklanır)
         with LOCK:
             var = kayit.ogrenci_var(KAYIT, ders, sid)
         if not var:
@@ -1447,7 +1563,12 @@ class Handler(BaseHTTPRequestHandler):
                 yol = os.path.join(TEST_DIR, klasor)
                 os.makedirs(yol, exist_ok=True)
                 with open(os.path.join(yol, f"{ders}_{sid}.jsonl"), "a", encoding="utf-8") as f:
-                    f.write(json.dumps({"sunucuT": t, "sunucuSurum": SURUM, **veri}, ensure_ascii=False) + "\n")
+                    f.write(json.dumps({"sunucuT": t, "sunucuSurum": SURUM, **({"yedekten": True} if yedekten else {}), **veri},
+                                       ensure_ascii=False) + "\n")
+        with LOCK:
+            s = CLASSES.get(ders, {}).get("students", {}).get(sid)
+            if s is not None:
+                veri_durum_guncelle(s, t, K, O, Bd, bas, yedekten)
         self.send_json({"ok": True, "kare": len(K), "olay": len(O), "beden": len(Bd)})
 
     def teacher_ok(self, cls, key):
@@ -1874,7 +1995,8 @@ class Handler(BaseHTTPRequestHandler):
         emotion = b.get("emotion") if b.get("emotion") in EMOTIONS else "notr"
         m = {"attention": clamp(b.get("attention")), "energy": clamp(b.get("energy")), "emotion": emotion,
              "face": bool(b.get("face")), "lookingAway": bool(b.get("lookingAway")),
-             "eyesClosed": bool(b.get("eyesClosed")), "tabHidden": bool(b.get("tabHidden"))}
+             "eyesClosed": bool(b.get("eyesClosed")), "tabHidden": bool(b.get("tabHidden")),
+             "odakYok": bool(b.get("odakYok"))}   # pencere odakta değil (başka uygulama/pencere; sekme görünür olabilir)
         hse = temiz_hse(b.get("hse"))
         if hse:
             m["hse"] = hse

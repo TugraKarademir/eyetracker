@@ -823,6 +823,81 @@ class DersVeri(unittest.TestCase):
         self.assertEqual(self.satirlar("ders_kare") + self.satirlar("ders_olay"), [])
 
 
+class VeriDurumuVeCikis(DersVeri):
+    """Öğretmen paneli veri durumu (/api/ders-veri sayaçları, katılımcı bilgisi) ve sunucunun gördüğü çıkış/dönüş (nabız kesilmesi)."""
+    def ogrenci(self):
+        return server.CLASSES[self.kod]["students"][self.sid]
+
+    def test_veri_sayaclari_ve_katilimci(self):
+        bas = {"gozluk": "gozluk", "ekranBoyu": {"yontem": "kart", "kartInc": 15.6, "pxMm": 3.9, "inc": None, "kaynak": "bu_oturum"}}
+        post(self.base, "/api/ders-veri", {"code": self.kod, "sid": self.sid, "baslik": bas,
+                                           "kareler": [{"kt": 1, "lm": [0.1], "re": [1]}, {"kt": 2, "yok": 1}], "olaylar": [[1, "tik"]]})
+        kod, _ = post(self.base, "/api/ders-veri", {"code": self.kod, "sid": self.sid, "yedekten": True, "kareler": [{"kt": 3, "lm": [0.2]}]})
+        self.assertEqual(kod, 200)
+        v = self.ogrenci()["veri"]
+        self.assertEqual((v["kare"], v["lm"], v["re"], v["yuzsuz"], v["olay"], v["parti"], v["yedekten"]), (3, 2, 1, 1, 1, 2, 1))
+        self.assertTrue(self.satirlar("ders_kare")[1]["yedekten"])
+        self.assertNotIn("yedekten", self.satirlar("ders_kare")[0])
+        p = server.public_student(self.ogrenci(), server.now())
+        self.assertEqual(p["veri"]["kare"], 3)
+        self.assertLessEqual(p["veri"]["kareYas"], 2)
+        self.assertEqual(p["katilimci"], {"gozluk": "gozluk", "ekranBoyu": {"yontem": "kart", "inc": None, "kartInc": 15.6, "pxMm": 3.9, "kaynak": "bu_oturum"}})
+
+    def test_gecersiz_katilimci_degeri_yazilmaz(self):
+        self.assertIsNone(server.temiz_ekran_boyu({"yontem": "tahmin", "inc": 15}))
+        self.assertEqual(server.temiz_ekran_boyu({"yontem": "inc", "inc": 500})["inc"], None)
+        st = {}
+        server.katilimci_guncelle(st, "x", None)
+        self.assertEqual(st["katilimci"], {})
+        p = server.public_student(server.make_student("s_abcd", "Yeni"), server.now())
+        self.assertIsNone(p["veri"])   # hiç gelmediyse None ("veri yok"), 0 değil
+
+    def test_sekme_gizli_ve_odak_yok_ayrilma_suresi(self):
+        s = self.ogrenci()
+        cls = server.CLASSES[self.kod]
+        t0 = server.now()
+        with server.LOCK:
+            server.record_metrics(cls, s, {"attention": 50, "energy": 50, "emotion": "notr", "odakYok": True}, t0)
+            server.record_metrics(cls, s, {"attention": 50, "energy": 50, "emotion": "notr", "tabHidden": True}, t0 + 4)
+            p = server.public_student(s, t0 + 5)
+            self.assertEqual(p["ayriSn"], 5)            # ilk ayrılmadan bu yana (odak → sekme gizli kesintisiz)
+            self.assertEqual((p["tabHidden"], p["odakYok"]), (True, False))
+            server.record_metrics(cls, s, {"attention": 50, "energy": 50, "emotion": "notr"}, t0 + 6)
+            self.assertIsNone(server.public_student(s, t0 + 6)["ayriSn"])   # döndü
+
+    def test_nabiz_kesilince_cikis_donunce_donus(self):
+        s = self.ogrenci()
+        cls = server.CLASSES[self.kod]
+        t0 = server.now()
+        with server.LOCK:
+            server.record_metrics(cls, s, {"attention": 50, "energy": 50, "emotion": "notr"}, t0)
+            server.cikis_tespit(cls, t0 + 3)                       # eşik altında: çıkış yok
+            server.cikis_tespit(cls, t0 + server.OFFLINE_AFTER + 1)
+            server.cikis_tespit(cls, t0 + server.OFFLINE_AFTER + 5)  # bir kez yazılır
+        server.sunucu_olay_yaz()
+        O = self.satirlar("ders_olay")
+        self.assertEqual(len(O), 1)
+        self.assertEqual(O[0]["kaynak"], "sunucu")
+        ep, tur, veri = O[0]["olaylar"][0]
+        self.assertEqual((tur, ep), ("cikis_sunucu", int(t0 * 1000)))
+        self.assertEqual(veri["esikSn"], server.OFFLINE_AFTER)
+        self.assertEqual(s["cikis_n"], 1)
+        with server.LOCK:
+            server.record_metrics(cls, s, {"attention": 50, "energy": 50, "emotion": "notr"}, t0 + 30)
+        server.sunucu_olay_yaz()
+        O = self.satirlar("ders_olay")
+        self.assertEqual(O[1]["olaylar"][0][1], "donus")
+        self.assertEqual(O[1]["olaylar"][0][2]["boslukSn"], 30.0)
+        self.assertIsNone(s["cikti"])
+
+    def test_nabiz_hic_gelmediyse_cikis_yazilmaz(self):
+        cls = server.CLASSES[self.kod]
+        with server.LOCK:
+            server.cikis_tespit(cls, server.now() + 100)
+        server.sunucu_olay_yaz()
+        self.assertEqual(self.satirlar("ders_olay"), [])
+
+
 class KodSurumu(unittest.TestCase):
     def test_git_yoksa_none(self):
         with unittest.mock.patch("subprocess.run", side_effect=OSError("git yok")):

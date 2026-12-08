@@ -125,6 +125,7 @@ body.gomulu #adimCubuk { font-size: 14px; line-height: 22px; padding: 2px 14px; 
 <script src="/gazelab_stats.js"></script>
 <script src="/isi_testi.js"></script>
 <script src="/cihaz.js"></script>
+<script src="/ekran_boyu.js"></script>
 <script src="/kare_kayit.js"></script>
 <script src="/olay_gunlugu.js"></script>
 <script src="/yedek.js"></script>
@@ -1448,7 +1449,9 @@ async function guideFinish(neden) {
   // Önce ısı verisi: ana kayıttaki ısı testi özeti (ayriGonderildi, isiTestiDosya) gönderimin gerçek sonucunu göstersin. Biri başarısız olsa da diğeri gider.
   const isiDosya = await isiTestiGonder(null);
   await kareGonder();   // kare başına öznitelikler (ortak eğitim): ana kayıttan önce, ana kayıttaki "kare" özeti sonucu göstersin
-  KAYIT_SONUC = { durum: "bitti", glAcc: GLK.dog?.yontem?.biz?.acc ?? null, model: kayit ? SON_AKTARIM?.ad ?? YONTEM.biz : null };
+  // glAcc, gösterilen modelle (aktarılan yöntem) aynı modelin GazeLab doğruluğu olmalı (08.12: kartta karmaH yanında ana modelin 133 px'i çıkıyordu)
+  const glKod = kayit ? SON_AKTARIM?.kod ?? "biz" : "biz";
+  KAYIT_SONUC = { durum: "bitti", glAcc: GLK.dog?.yontem?.[glKod]?.acc ?? null, model: kayit ? SON_AKTARIM?.ad ?? YONTEM.biz : null };
   taniOzetYaz();
   const dosya = await testKaydiGonder(KAYIT_SURE.son);   // en çok KAYIT_SURE.son bekler; başarısızsa sonuç ekranı yine çizilir
   if (dosya) ISI.anaDosya = dosya;   // "tekrar gönder" ve "Bölgeleri kaydet" ana kaydın adını taşısın
@@ -1664,7 +1667,7 @@ async function testKaydiGonderNow(sureMs) {
   const ac = new AbortController(), zaman = setTimeout(() => ac.abort(), sureMs);
   try {
     const cihaz = navigator.userAgent.match(/Android[^;)]*|iPhone|Windows NT [\d.]+|Mac OS X/)?.[0] || "bilinmiyor";
-    const govde = JSON.stringify({ kimlik: KAYIT_KIMLIK, ...BAGLAM, ...KAYIT_SONUC, cihaz, ua: navigator.userAgent, cihaz2: cihaz2(), cihazTam: CIHAZ_TAM, yazilim: YAZILIM, katilimci: { gozluk: GOZLUK }, ekran: `${screen.width}x${screen.height}`, pencere: `${innerWidth}x${innerHeight}`, log: testLog, tiklamaOz: tiklamaOz, kare: kareOzet(), gazelab: glPaket() });
+    const govde = JSON.stringify({ kimlik: KAYIT_KIMLIK, ...BAGLAM, ...KAYIT_SONUC, cihaz, ua: navigator.userAgent, cihaz2: cihaz2(), cihazTam: CIHAZ_TAM, yazilim: YAZILIM, katilimci: { gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU }, ekran: `${screen.width}x${screen.height}`, pencere: `${innerWidth}x${innerHeight}`, log: testLog, tiklamaOz: tiklamaOz, kare: kareOzet(), gazelab: glPaket() });
     SON_GOVDE = govde;
     const t0 = performance.now();
     const r = await fetch("/api/testlog", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ac.signal, body: govde });
@@ -1728,7 +1731,9 @@ function kareBaslik() {
   return { surum: 2, aciklama: "her satır bir MediaPipe karesi; a=aşama (GazeLab aşaması ya da ayar/profil_notr/profil_kapali/profil_kamera), t=aşama içi ms (gazelab recordings saati), h=[hedef x, hedef y, hedef no] pencere px (yoksa null), off=sayfa ofseti px; kalan anahtarlar static/kare_kayit.js başındaki açıklamada (kt, ep, ct, pf, q, b, ac, raw, p3, bs, ir, y2, wg, ku, re). olaylar: static/olay_gunlugu.js ([epoch ms, tür, veri])",
     bsAd: KARE.bsAd, ekran: [screen.width, screen.height], pencere: [innerWidth, innerHeight], dpr: devicePixelRatio, pencereKonum: [screenX, screenY],
     timeOrigin: Math.round(performance.timeOrigin), yazilim: YAZILIM,
-    kalite: { tum: KARE.akis?.al() ?? null, ...Object.fromEntries(Object.entries(KARE.kalite).map(([a, s]) => [a, s.al()])) },   // aşama başına kare akışı kalitesi (kare_kayit.js kaliteSayaci) gozluk: GOZLUK, n: KARE.kareler.length, tasma: KARE.tasma, hata: KARE.hata,
+    // aşama başına kare akışı kalitesi (kare_kayit.js kaliteSayaci). gozluk/n/tasma/hata önceden yanlışlıkla bu yorumun içinde kalmıştı (kayda girmiyordu)
+    kalite: { tum: KARE.akis?.al() ?? null, ...Object.fromEntries(Object.entries(KARE.kalite).map(([a, s]) => [a, s.al()])) },
+    gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, n: KARE.kareler.length, tasma: KARE.tasma, hata: KARE.hata,
     olay: window.OlayGunlugu?.ozet() ?? null };
 }
 const kareOlaylar = () => window.OlayGunlugu?.hepsi() ?? null;
@@ -1903,6 +1908,7 @@ const GLAB = true;   // ?gazelab=0: GazeLab doğrulaması her zaman yapılır
 // Aynı bilgisayarda farklı kişiler test olacağı için tarayıcıya kaydedilmez; yalnız bu sayfa açıkken (yeniden denemede) hatırlanır.
 const GOZLUK_AD = { yok: "Gözlük/lens yok", gozluk: "Gözlük", lens: "Kontakt lens", belirtmedi: "Belirtmek istemiyor" };
 let GOZLUK = null;
+let EKRAN_BOYU = null;   // fiziksel ekran boyutu (static/ekran_boyu.js kayit()): kamera adımında kart ya da inç; zorunlu
 // Kaydı üreten yazılım (sonradan farklı sürümlerle alınmış veriler ayrılabilsin; sunucu kendi kod sürümünü ayrıca ekler)
 const YAZILIM = { sayfa: "bakis_test", mediapipe: typeof MP_BASE !== "undefined" ? MP_BASE : null, model: typeof MP_MODEL !== "undefined" ? MP_MODEL : null, kareSurum: 2 };
 const AYAR = { ACIK: QS.get("ayar") !== "0", MIN_YUZ: 0.25, IYI_GOZ_PX: 100, HEDEF_YUZ: 0.42, KUTU: [0.5, 0.7] };
@@ -2255,8 +2261,47 @@ async function kameraAyari() {
     <label style="display:flex;gap:8px;align-items:center">👓 Gözlük ya da lens kullanıyor musunuz? <span id="ayarGozlukUyari" style="color:#f59e0b">(seçin)</span>
       <select id="ayarGozluk" style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit">
         <option value="">Seçiniz</option>${Object.entries(GOZLUK_AD).map(([k, v]) => `<option value="${k}"${GOZLUK === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center">📏 Ekranınızın boyutu: <span id="ayarEkranUyari" style="color:#f59e0b">(kartla ölçün ya da seçin)</span>
+      <button id="kartAc" style="font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit;cursor:pointer">💳 Kartla ölç</button> ya da
+      <select id="ayarInc" style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit">
+        <option value="">İnç seçin</option>${EkranBoyu.INC_LISTE.map((v) => `<option value="${v}">${String(v).replace(".", ",")} inç</option>`).join("")}<option value="bilmiyorum">Bilmiyorum</option></select>
+      <b id="ayarEkranSonuc" style="color:#22c55e"></b></div>
+    <div id="kartPanel" style="display:none;flex-direction:column;align-items:center;gap:10px">
+      <div style="max-width:620px;opacity:.85">Kimlik, banka ya da öğrenci kartınızı (standart boy) ekrana <b>dayayın</b>. Kaydırıcıyla çerçeveyi kartın boyuna getirin: kenarlar tam üst üste gelsin.</div>
+      <div id="kartKutu" style="border:2px solid #facc15;background:rgba(250,204,21,.08);box-sizing:border-box"></div>
+      <input id="kartGen" type="range" min="120" max="900" step="0.5" style="width:min(520px,80vw)">
+      <div style="display:flex;gap:8px"><button id="kartTamam" style="font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit;cursor:pointer;border-color:#22c55e;color:#22c55e">✓ Kartla aynı boyda</button><button id="kartIptal" style="font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit;cursor:pointer">Vazgeç</button></div></div>
     <button id="ayarTamam" disabled style="font:inherit;font-size:20px;padding:10px 28px;border-radius:12px;border:2px solid #facc15;background:#1c2633;color:#facc15;cursor:pointer;opacity:.5">Kalibrasyona geç</button>`;
   document.body.append(K);
+  // ---- ekran boyutu: kart (kesin) ya da inç / bilmiyorum; aynı çözünürlükte önceki ölçüm tarayıcıda saklıysa hazır gelir ----
+  const ekSw = screen.width, ekSh = screen.height;
+  let kartSonuc = null, incSec = "", ekKaynak = "bu_oturum";
+  try {
+    const o = JSON.parse(localStorage.getItem(EkranBoyu.saklaAnahtar(ekSw, ekSh)) || "null");
+    if (o && (o.pxMm || o.inc)) {
+      kartSonuc = o.pxMm ? EkranBoyu.kartHesap(o.kartGenPx, ekSw, ekSh) : null; incSec = o.inc ? String(o.inc) : ""; ekKaynak = "kayitli";
+    }
+  } catch {}
+  const ekranKayit = () => EkranBoyu.kayit({ kart: kartSonuc, inc: incSec && incSec !== "bilmiyorum" ? +incSec : null, bilmiyorum: incSec === "bilmiyorum",
+                                             sw: ekSw, sh: ekSh, dpr: devicePixelRatio, kaynak: ekKaynak });
+  const ekranGoster = () => {
+    const e = ekranKayit(); K.querySelector("#ayarEkranSonuc").textContent = e ? `${EkranBoyu.metin(e)}${ekKaynak === "kayitli" ? " · önceki ölçüm" : ""}` : "";
+    K.querySelector("#ayarInc").value = incSec;
+  };
+  const kartBoy = (w) => { const k = K.querySelector("#kartKutu"), mm = w / EkranBoyu.KART_MM[0];
+    k.style.width = `${w}px`; k.style.height = `${w * EkranBoyu.KART_MM[1] / EkranBoyu.KART_MM[0]}px`; k.style.borderRadius = `${3.18 * mm}px`; };
+  const kartPanel = (ac) => { K.querySelector("#kartPanel").style.display = ac ? "flex" : "none"; K.querySelector("#ayarCv").style.display = ac ? "none" : ""; };
+  K.querySelector("#kartAc").onclick = (e) => {
+    e.stopPropagation(); const g = K.querySelector("#kartGen");
+    g.value = kartSonuc?.kartGenPx || Math.round(EkranBoyu.KART_MM[0] * 96 / 25.4); kartBoy(+g.value); kartPanel(true);
+  };
+  K.querySelector("#kartGen").oninput = (e) => kartBoy(+e.target.value);
+  K.querySelector("#kartTamam").onclick = (e) => {
+    e.stopPropagation(); kartSonuc = EkranBoyu.kartHesap(+K.querySelector("#kartGen").value, ekSw, ekSh); ekKaynak = "bu_oturum"; kartPanel(false); ekranGoster();
+  };
+  K.querySelector("#kartIptal").onclick = (e) => { e.stopPropagation(); kartPanel(false); };
+  K.querySelector("#ayarInc").onchange = (e) => { incSec = e.target.value; ekKaynak = "bu_oturum"; ekranGoster(); };
+  ekranGoster();
   const cv = K.querySelector("#ayarCv"), cx = cv.getContext("2d"), t0 = simdi();
   let okSince = 0, bitti = false, son = null;
   const yuzMerkez = () => { const f = gaze.face; return f && simdi() / 1000 - f.t < 0.5 ? [(f.box.x0 + f.box.x1) / 2, (f.box.y0 + f.box.y1) / 2] : null; };
@@ -2305,7 +2350,9 @@ async function kameraAyari() {
     // gözlük/lens sorusu zorunlu (ortak model için: 01.12 ve 27.11 oturumlarında boş kalmıştı); "Belirtmek istemiyor" seçeneği var
     const gzSecildi = !!GOZLUK_AD[K.querySelector("#ayarGozluk").value];
     K.querySelector("#ayarGozlukUyari").style.display = gzSecildi ? "none" : "";
-    const hazir = gzSecildi && ((ok && simdi() - okSince > 800) || simdi() - t0 > 15000);   // gazelab: 0,8 sn yüz; 15 sn sonra yine de devam
+    const ekSecildi = !!ekranKayit();   // ekran boyutu da zorunlu (kart, inç ya da "Bilmiyorum")
+    K.querySelector("#ayarEkranUyari").style.display = ekSecildi ? "none" : "";
+    const hazir = gzSecildi && ekSecildi && ((ok && simdi() - okSince > 800) || simdi() - t0 > 15000);   // gazelab: 0,8 sn yüz; 15 sn sonra yine de devam
     const b = K.querySelector("#ayarTamam"); b.disabled = !hazir; b.style.opacity = hazir ? 1 : 0.5;
     K.querySelector("#ayarDurum").textContent = GOMULU ? sade : durum; K.querySelector("#ayarDurum").style.color = renk;
     const st = track?.getSettings?.() || {};
@@ -2315,12 +2362,16 @@ async function kameraAyari() {
   requestAnimationFrame(ciz);
   await new Promise((ok) => { K.querySelector("#ayarTamam").onclick = (e) => { e.stopPropagation(); ok(); }; });
   GOZLUK = GOZLUK_AD[K.querySelector("#ayarGozluk").value] ? K.querySelector("#ayarGozluk").value : null;
+  EKRAN_BOYU = ekranKayit();
+  if (EKRAN_BOYU && EKRAN_BOYU.yontem !== "bilmiyorum") {
+    try { localStorage.setItem(EkranBoyu.saklaAnahtar(ekSw, ekSh), JSON.stringify({ kartGenPx: EKRAN_BOYU.kartGenPx, pxMm: EKRAN_BOYU.pxMm, inc: EKRAN_BOYU.inc })); } catch {}
+  }
   bitti = true; K.remove(); kareAltBitir();
   const st = track?.getSettings?.() || {};
   GLK.ayar = { mod: donanim ? "kamera" : "dijital", zoom: +(+z).toFixed(2), zoomC: gaze.zoomC ? gaze.zoomC.map((v) => +v.toFixed(3)) : null, islenen: gaze.diag?.islenen,
-               kamera: `${video.videoWidth}x${video.videoHeight}`, fps: st.frameRate ? +st.frameRate.toFixed(1) : null, ...son, sureSn: +((simdi() - t0) / 1000).toFixed(1), gozluk: GOZLUK };
+               kamera: `${video.videoWidth}x${video.videoHeight}`, fps: st.frameRate ? +st.frameRate.toFixed(1) : null, ...son, sureSn: +((simdi() - t0) / 1000).toFixed(1), gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU };
   if (!donanim) try { localStorage.setItem("dn_kamera_zoom", JSON.stringify({ zoom: gaze.zoom, zoomC: gaze.zoomC })); } catch {}
-  tlog(`KAMERA AYARI: ${GLK.ayar.mod} yakınlaştırma ${GLK.ayar.zoom}× · modele giden ${GLK.ayar.islenen} · göz köşeleri arası ${son?.gozPx ?? "-"} px · yüz genişliği %${son ? Math.round(100 * son.yuzPay) : "-"} · uzaklık ~${son?.uzaklik ?? "-"} cm · gözlük/lens ${GOZLUK ? GOZLUK_AD[GOZLUK] : "belirtilmedi"} · ${GLK.ayar.sureSn} sn`, { ayar: GLK.ayar });
+  tlog(`KAMERA AYARI: ${GLK.ayar.mod} yakınlaştırma ${GLK.ayar.zoom}× · modele giden ${GLK.ayar.islenen} · göz köşeleri arası ${son?.gozPx ?? "-"} px · yüz genişliği %${son ? Math.round(100 * son.yuzPay) : "-"} · uzaklık ~${son?.uzaklik ?? "-"} cm · gözlük/lens ${GOZLUK ? GOZLUK_AD[GOZLUK] : "belirtilmedi"} · ekran ${EkranBoyu.metin(EKRAN_BOYU)} · ${GLK.ayar.sureSn} sn`, { ayar: GLK.ayar });
 }
 
 // ---- 2) GazeLab doğrulaması: 5 nokta, 0,9 sn yerleşme + 1,5 sn toplama, tıklama yok; ADIM_OGRET: her nokta ölçüldükten sonra öğretilir
@@ -2443,6 +2494,7 @@ function glOturumTablosu() {
       ["WebGazer", "Öğretilen nokta", wgN], ["WebGazer", "Yüz bulamadı (kare)", wgYuzYok]] : [["WebGazer", "Durum", "yüklenmedi (açmak için ?wg=1)"]]),
     ["Cihaz", "Tarayıcı / tür", `${d.browser} / ${d.type}`], ["Cihaz", "Dil", d.lang],
     ["Katılımcı", "Gözlük / lens", GOZLUK ? GOZLUK_AD[GOZLUK] : null],
+    ["Katılımcı", "Ekran boyutu", EKRAN_BOYU ? EkranBoyu.metin(EKRAN_BOYU) : null],
     ["Baş", "Referans poz (bakarak kalibrasyon)", GLK.headBase ? `yaw ${r1(GLK.headBase.yaw)}°, pitch ${r1(GLK.headBase.pitch)}°, roll ${r1(GLK.headBase.roll)}°` : null],
     ["Baş", "Sınırlar", `±${GL.LIMITS.angle}°, mesafe ±%${GL.LIMITS.scale}, kayma %${GL.LIMITS.shift}`],
     ...(() => { const Z = clicks.map((k) => k.zaman).filter(Boolean), m = (f) => { const v = Z.map(f).filter(Number.isFinite); return v.length ? Math.round(med(v)) : null; };
@@ -2875,7 +2927,7 @@ $("#saveBtn").onclick = () => {
   const acc = med(last.map((c) => c.err)), hit3 = Math.round(100 * last.filter((c) => c.cellOk).length / last.length);
   const report = { acc, prec: null, hit3, deg: +(Math.atan((acc * 0.0265) / 55) * 180 / Math.PI).toFixed(1), at: Date.now(),
                    kamera: `${video.videoWidth}x${video.videoHeight}`, kaynak: "tıklama testi", n: clicks.length, kameraKonumu: camPos, profil, yuz,
-                   basRef: basReferansi(), gozluk: GOZLUK, zoom: gaze.zoom || 1, zoomC: gaze.zoomC || null, gazelab: GLK.dog?.yontem?.[sec.kod] ? { acc: r1(GLK.dog.yontem[sec.kod].acc), prec: r1(GLK.dog.yontem[sec.kod].prec) } : null,
+                   basRef: basReferansi(), gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, zoom: gaze.zoom || 1, zoomC: gaze.zoomC || null, gazelab: GLK.dog?.yontem?.[sec.kod] ? { acc: r1(GLK.dog.yontem[sec.kod].acc), prec: r1(GLK.dog.yontem[sec.kod].prec) } : null,
                    aktarim: { kod: ak ? sec.kod : "biz", ad: YONTEM[ak ? sec.kod : "biz"], gerekce: ak || sec.kod === "biz" ? sec.gerekce : `${sec.kod} modeli yok, ana model` } };
   if (profil) tlog(`göz/yüz profili kaydedildi: ekrana bakarken en yüksek kırpma ${profil.kirpmaMax.toFixed(2)} (ders sayfasında göz kapalı eşiği buna göre ayarlanır)`, profil);
   gaze.model = model; gaze.wgModel = modelM; gaze.geom = gaze._curGeom(); gaze.report = report;

@@ -134,6 +134,7 @@ function renderState(s) {
 function statusText(st) {
   if (!st.online) return "Çevrim dışı";
   if (st.tabHidden) return "Başka sekmede";
+  if (st.odakYok) return "Başka pencerede";
   if (!st.face) return "Kamerada görünmüyor";
   if (st.eyesClosed) return "Gözleri kapalı";
   if (st.lookingAway) return "Ekrana bakmıyor";
@@ -162,9 +163,16 @@ function cihazMetin(c) {
     c.cekirdek != null ? `${c.cekirdek} çekirdek` : "çekirdek veri yok", c.bellekGB != null ? `≈${c.bellekGB} GB RAM` : "RAM veri yok",
     esc(c.gpu || "GPU veri yok"), kam].join(" · ");
 }
+// Veri akışı (sunucuya ders verisi geliyor mu) ve katılımcı bilgisi (gözlük, ekran boyu): static/veri_durum.js
+function veriSatiri(st) {
+  if (st.demo || !window.VeriDurum) return "";
+  const v = VeriDurum.veriDurum(st);
+  return `<div class="muted" style="font-size:11px" title="${esc(v.ayrinti.join(" · "))}">📡 Veri: <b style="color:${v.renk}">${v.etiket}</b>${v.ayrinti.length ? ` · ${esc(v.ayrinti.slice(0, 3).join(" · "))}` : ""}${st.cikisN ? ` · ↩ ${st.cikisN} çıkış` : ""}</div>` +
+    `<div class="muted" style="font-size:11px">${esc(VeriDurum.katilimciMetin(st.katilimci))}</div>`;
+}
 function btSatiri(st) {
   if (st.demo) return "";
-  return `<div class="muted" style="font-size:11px">🎯 Bakış testi: ${btMetin(st.bakisTesti)}</div>` +
+  return veriSatiri(st) + `<div class="muted" style="font-size:11px">🎯 Bakış testi: ${btMetin(st.bakisTesti)}</div>` +
     `<div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(st.cihazOz?.gpu || "")}">💻 ${st.cihazOz ? cihazMetin(st.cihazOz) : "Cihaz: veri yok"}</div>`;
 }
 function renderStudents(list) {
@@ -234,7 +242,13 @@ async function ayrintiYenile() {
     if (!r.ok) throw new Error(d.error || r.statusText);
   } catch (err) { ayrintiDlg.innerHTML = `<div style="padding:18px">Ayrıntı alınamadı: ${esc(err.message)} <button class="btn sm" data-kapat>Kapat</button></div>`; return; }
   if (sid !== ayrintiSid) return;
+  // Okuma bozulmasın (kullanıcı isteği 08.12.2026): öğretmen pencerede metin seçmişse bu tur atlanır; kaydırma konumu korunur
+  const sec = getSelection();
+  if (sec && !sec.isCollapsed && ayrintiDlg.contains(sec.anchorNode)) return;
+  const kay = ayrintiDlg.querySelector("[data-kaydir]"), ust = kay ? kay.scrollTop : 0;
   ayrintiCiz(d);
+  const yeni = ayrintiDlg.querySelector("[data-kaydir]");
+  if (yeni && ust) yeni.scrollTop = ust;
 }
 
 const yuzde = (v) => v == null ? "–" : `%${v}`;
@@ -244,7 +258,9 @@ function ayrintiCiz(d) {
   const son = smp.slice(-30);
   const ort = (i) => son.length ? Math.round(son.reduce((a, x) => a + x[i], 0) / son.length) : null;
   const durum = [statusText(d), m.eyesClosed ? "gözler kapalı" : "", m.lookingAway ? "ekrana bakmıyor" : ""].filter(Boolean);
-  const h = d.online && d.face ? m.hse : null;
+  const ayr = window.VeriDurum?.ayrilma({ ...d, tabHidden: m.tabHidden ?? d.tabHidden, odakYok: m.odakYok ?? d.odakYok });
+  // Sekme gizliyse kamera işlenmez, son HSEmotion değeri bayattır: gösterilmez. Yalnız başka pencerede ise (sekme görünür) ölçüm sürer: gösterilir, not düşülür.
+  const h = d.online && d.face && !(m.tabHidden ?? d.tabHidden) ? m.hse : null;
   const kutu = (baslik, icerik) => `<div style="background:var(--surface-2);border-radius:10px;padding:10px 12px"><div class="muted" style="font-size:12px;margin-bottom:4px">${baslik}</div>${icerik}</div>`;
   const satir = (a, b) => `<div class="row" style="justify-content:space-between;font-size:13px;gap:10px"><span class="muted">${a}</span><b style="text-align:right">${b}</b></div>`;
   ayrintiDlg.innerHTML = `
@@ -254,7 +270,7 @@ function ayrintiCiz(d) {
         <div class="muted small">${esc(durum.join(" · "))} · katıldı ${fmtTime(d.joined)}${d.pcode ? ` · kod ${esc(d.pcode)}` : ""}</div></div>
       <button class="btn sm" data-kapat>✕ Kapat</button>
     </div>
-    <div style="padding:14px 18px;display:grid;gap:12px;overflow:auto;max-height:calc(92vh - 70px)">
+    <div data-kaydir style="padding:14px 18px;display:grid;gap:12px;overflow:auto;max-height:calc(92vh - 70px)">
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">
         ${kutu("Dikkat (şimdi · son ~1 dk)", `<b style="font-size:22px;color:${levelColor(d.attention)}">${d.online && d.attention != null ? d.attention : "–"}</b> <span class="muted">· ${ort(1) ?? "–"}</span>`)}
         ${kutu("Enerji (şimdi · son ~1 dk)", `<b style="font-size:22px">${d.online && d.energy != null ? d.energy : "–"}</b> <span class="muted">· ${ort(2) ?? "–"}</span>`)}
@@ -269,11 +285,22 @@ function ayrintiCiz(d) {
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
         ${kutu("Bakış bölgeleri (ders boyunca)", `<div id="ayAoi"></div>`)}
         ${kutu("Duygu (HSEmotion)", h
-          ? `${satir("En olası", `${HSE_AD[h.top] || esc(h.top)} %${Math.round(100 * h.p)}`)}${satir("Valence (olumsuz → olumlu)", h.valence.toFixed(2))}${satir("Arousal (sakin → uyarılmış)", h.arousal.toFixed(2))}`
-          : `<span class="muted small">${d.online ? "Öğrenci HSEmotion paylaşımını açmamış ya da yüzü görünmüyor" : "Çevrim dışı"}</span>`)}
+          ? `${satir("En olası", `${HSE_AD[h.top] || esc(h.top)} %${Math.round(100 * h.p)}`)}${satir("Valence (olumsuz → olumlu)", h.valence.toFixed(2))}${satir("Arousal (sakin → uyarılmış)", h.arousal.toFixed(2))}${ayr ? `<div class="muted" style="font-size:11px;margin-top:4px">Öğrenci ${ayr.nerede}${ayr.sure ? ` (${ayr.sure})` : ""}; kamera ölçmeye devam ediyor</div>` : ""}`
+          : `<span class="muted small">${!d.online ? "Çevrim dışı" : ayr && (m.tabHidden ?? d.tabHidden) ? `Tarayıcı değişti (${ayr.nerede}${ayr.sure ? `, ${ayr.sure}` : ""}): öğrenci sayfaya dönünce yeniden gelir` : "Öğrenci HSEmotion paylaşımını açmamış ya da yüzü görünmüyor"}</span>`)}
         ${kutu("Bakış kalibrasyonu", kal
           ? `${satir("Model", esc(kal.model || "ana model"))}${satir("Hata", kal.acc != null ? `~${kal.acc} px` : "–")}${satir("3×3 isabet", yuzde(kal.hit3))}${satir("Zaman", fmtTime(kal.t))}`
           : `<span class="muted small">${d.gazeCal ? "Kalibre (bu derste rapor gelmedi)" : "Bakış takibi kapalı"}</span>`)}
+        ${d.demo || !window.VeriDurum ? "" : (() => {
+          const v = VeriDurum.veriDurum(d), x = d.veri, k = d.katilimci || {}, e = k.ekranBoyu;
+          const yas = (s) => (s == null ? "veri yok" : `${s} sn önce`);
+          return kutu("Veri akışı ve katılımcı", `${satir("Durum", `<span style="color:${v.renk}">${v.etiket}</span>`)}`
+            + (x ? satir("Son kare", yas(x.kareYas)) + satir("Son olay", yas(x.olayYas)) + satir("Son el/gövde", yas(x.bedenYas))
+              + satir("Kare", `${Number(x.kare).toLocaleString("tr-TR")} (yüzsüz ${x.yuzsuz})`) + satir("Yüz noktalı kare", x.lm) + satir("Göz kesitli kare", x.re)
+              + satir("Olay / el-gövde", `${x.olay} / ${x.beden}`) + satir("Parti (yedekten)", `${x.parti} (${x.yedekten})`) : "")
+            + satir("Sunucunun gördüğü çıkış", d.cikisN || 0)
+            + satir("Gözlük / lens", esc(k.gozluk ? VeriDurum.GOZLUK[k.gozluk] || k.gozluk : "veri yok"))
+            + satir("Ekran boyutu", esc(VeriDurum.ekranMetin(e) || "veri yok")) + (e?.pxMm ? satir("mm başına piksel (kart)", e.pxMm) : ""));
+        })()}
         ${d.demo ? "" : kutu("Bakış testi (ders başı)", `${satir("Durum", btMetin(d.bakisTesti))}${d.bakisTesti?.t ? satir("Son kayıt", fmtTime(d.bakisTesti.t)) : ""}${d.bakisTesti?.dosya ? `<div class="muted" style="font-size:11px;word-break:break-all">${esc(d.bakisTesti.dosya)}</div>` : ""}`)}
         ${kutu("Cihaz ve kurulum", `${d.cihazOz ? `<div class="muted" style="font-size:12px;margin-bottom:4px">${cihazMetin(d.cihazOz)}</div>` : ""}${k.cihaz2 ? satir("İşlemci çekirdeği", k.cihaz2.cekirdek ?? "veri yok") + satir("Bellek", k.cihaz2.bellekGB != null ? `${k.cihaz2.bellekGB} GB` : "veri yok") + satir("GPU", esc(k.cihaz2.gpu || "veri yok")) : ""}${e ? satir("Tarayıcı", `${e.vw}×${e.vh}${e.fs ? " · tam ekran" : ""}${e.mobil ? " · mobil" : ""}`) + satir("Ekran", `${e.sw}×${e.sh} @${e.dpr}`) : ""}${k.kamera ? satir("Kamera", esc(k.kamera)) : ""}${k.fps != null ? satir("Kamera kare/sn (ayar)", k.fps) : ""}${k.islemeFps != null ? satir("İşlenen kare/sn (ölçülen)", k.islemeFps) : ""}${k.uzaklikCm != null ? satir("Uzaklık", `${Math.round(k.uzaklikCm)} cm`) : ""}${k.tarayici ? satir("Tarayıcı türü", esc(k.tarayici)) : ""}` || '<span class="muted small">veri yok</span>')}
       </div>

@@ -88,13 +88,14 @@
       for (const h of K) {
         let a = null; try { a = g.model.predict(h.f); } catch {}
         if (a) ana.push(a);
-        if (h.s) { sec.push(h.p); gos.push([h.p[0] + kay.x, h.p[1] + kay.y]); } else if (a) gos.push(a);
+        if (h.s) { sec.push(h.p); const q = g.olcekli ? g.olcekli(h.p) : h.p; gos.push([q[0] + kay.x, q[1] + kay.y]); } else if (a) gos.push(a);
       }
       const bas = pozOrt(poz);
       return { hedef: [Math.round(sx), Math.round(sy)], hedefPencere: [Math.round(x), Math.round(y)], ofset: [Math.round(o.x), Math.round(o.y), o.olculdu ? 1 : 0],
                kareIslenen: (g.diag?.kare ?? 0) - d0.kare, kareYuzlu: (g.diag?.yuz ?? 0) - d0.yuz, kareTahmin: K.length,
                model: g.secim?.kod || "biz", kayma: g.kaymaBilgi?.() || null,
-               gosterilen: istatistik(gos, sx, sy), secim: g.secim ? istatistik(sec, sx, sy) : null, ana: istatistik(ana, sx, sy),
+               gosterilen: istatistik(gos, sx, sy), secim: g.secim ? istatistik(sec, sx, sy) : null,
+               secimOlcekli: g.secim && g.olcek && g.olcekli ? istatistik(sec.map((p) => g.olcekli(p)), sx, sy) : null,   // konum düzeltmesi ölçeğiyle (kaymasız) ana: istatistik(ana, sx, sy),
                bas, basFark: basFark(g.report?.basRef, bas), kalibrasyon: g.report ? { acc: g.report.acc ?? null, gazelab: g.report.gazelab?.acc ?? null, at: g.report.at ?? null, gozluk: g.report.gozluk ?? null } : null };
     } finally { nokta.remove(); et.remove(); if (isaret) g.olcumHedef = null; }
   }
