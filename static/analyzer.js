@@ -201,7 +201,7 @@ class FocusAnalyzer {
       det = await faceapi.detectSingleFace(this.video, this.opts).withFaceLandmarks().withFaceExpressions();
     }
     const s = this.state;
-    s.tabHidden = hidden; s.face = !!det;
+    s.tabHidden = hidden; s.face = !!det; s.basTasma = false;   // basTasma yüz varsa aşağıda baş yönünden yeniden hesaplanır
     const ham = this._ham;   // bu adımın penceresi (gönderim sırasında değişse bile aynı nesneye yazılır)
     try { ham.kare(now); ham.poz(this.getPose3()); } catch {}
     let raw = 0, closed = false, away = false;
@@ -269,6 +269,7 @@ class FocusAnalyzer {
       const out = (v, [lo, hi]) => Math.max(0, v - hi, lo - v);
       const dy = out(yaw, env.yaw), dp = out(pitch, env.pitch);
       away = dy > POSE_CFG.AWAY_YAW || dp > POSE_CFG.AWAY_PITCH;
+      s.basTasma = !!det && (dy > 0 || dp > 0);   // 09.12: baş öğrenilmiş ekran alanının dışına (az da olsa) taşıyor (dikkat_karar.js)
       raw = 100 - dy * 380 - dp * 380;
       if (now - (this.poseLogT || 0) >= 5) {
         this.poseLogT = now;

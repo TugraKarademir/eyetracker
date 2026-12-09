@@ -535,6 +535,9 @@ def temiz_hse(h):
 HAM_MAX_BAYT = 4096
 
 
+HSE_DURUM = ("kapali", "sekme_gizli", "el_ortuyor", "yuz_yok", "hata", "olcum_yok", "eski")
+
+
 def temiz_ham(h):
     """Hata durumunda None döner: ham alan hiçbir zaman ölçümün kaydını engellemez."""
     try:
@@ -570,6 +573,10 @@ def _temiz_ham(h):
     out = {}
     for k, v in h.items():
         if not anahtar(k):
+            continue
+        if k == "hseDurum":   # 09.12: HSE gelmeme nedeni (static/dikkat_karar.js hseNeden); yalnız bilinen değerler
+            if v in HSE_DURUM:
+                out[k] = v
             continue
         if isinstance(v, dict):
             if len(v) > 16:

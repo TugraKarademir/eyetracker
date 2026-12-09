@@ -558,3 +558,15 @@ class HamIslemeTest(unittest.TestCase):
         r = [x for x in yonetim.cihazlar(self._kur()) if x["sid"] == "s1"][0]
         self.assertEqual(r["cihaz"]["islemeFps"], 20)
         self.assertEqual(r["cihazDetay"]["isciGecikmeMs"], 80)
+
+
+class EskiBakisNoktasiTest(unittest.TestCase):
+    """09.12: 2 sn örnek penceresinden eski (−3 sn'den önce) bakış noktaları öğrenci görünümüne girmez (bakış testinden kalma)."""
+
+    def test_eski_noktalar_atilir(self):
+        con = ac(":memory:")
+        ders_ekle(con, "D1", "Ders", "Konu", 100)
+        ogrenci_ekle(con, "D1", "s1", "Ali", None, 101, False)
+        ornek_ekle(con, "D1", "s1", 400, satir(gaze=[[-19752, .8, .1], [-1500, .5, .5], [-200, .4, .4]]))
+        b = yonetim.ogrenci(con, "D1", "s1")["bakis"]
+        self.assertEqual([p[0] for p in b], [398500, 399800])

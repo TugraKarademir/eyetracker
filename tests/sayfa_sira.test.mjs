@@ -85,4 +85,15 @@ assert.match(ton, /async function tonaGec[^\n]*\n  document\.querySelectorAll\("
   const olc = fs.readFileSync(new URL("../static/bakis_olcum.js", import.meta.url), "utf8");
   assert.match(olc, /gizli: gizli \|\| document\.hidden/, "kontrol noktasında gizli sekme işaretlenmiyor");
 }
+// 09.12: ders örneği kararları dikkat_karar.js ile (ekran dışı, yüz, HSE nedeni); ham kayıtta karar girdileri de durur
+{
+  const ogr = fs.readFileSync(new URL("../static/student.js", import.meta.url), "utf8");
+  const html = fs.readFileSync(new URL("../static/student.html", import.meta.url), "utf8");
+  assert.match(html, /<script src="\/dikkat_karar\.js"><\/script>\s*<script src="\/student\.js">/);
+  assert.match(ogr, /const away = DikkatKarar\.ekranDisi\(\{ basAway: s\.lookingAway, basTasma: s\.basTasma, g, gizli: document\.hidden \}\);/);
+  assert.match(ogr, /face: DikkatKarar\.yuzVar\(ham, s\.face\)/);
+  assert.match(ogr, /ham\.hseDurum = DikkatKarar\.hseNeden\(/);
+  assert.match(ogr, /ham\.sonKareYuz = s\.face \? 1 : 0; ham\.basTasma = s\.basTasma \? 1 : 0;/);
+  assert.match(fs.readFileSync(new URL("../static/analyzer.js", import.meta.url), "utf8"), /s\.basTasma = !!det && \(dy > 0 \|\| dp > 0\);/);
+}
 console.log("sayfa_sira: tamam");

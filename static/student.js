@@ -152,8 +152,8 @@ async function sendMetrics() {
   // (25.11: yavaş bilgisayarda yüz bulunmadan 70/85 gönderiliyordu). O karelerin ham ölçüsü de atılır.
   if (s.calibrating) { analyzer.hamAl?.(); return; }
   const g = gaze ? gaze.flush() : null;
-  // Bakış kalibre ise "ekran dışı" kararı baş yönünden daha güvenilirdir
-  const away = s.lookingAway || !!(g && (g.cal || g.coarse) && (g.share?.disari || 0) >= 0.6);
+  // 09.12 (kullanıcı kararı): bakış modeli yalnız baş da ekran alanı dışına taşıyorken "ekran dışı" der (dikkat_karar.js)
+  const away = DikkatKarar.ekranDisi({ basAway: s.lookingAway, basTasma: s.basTasma, g, gizli: document.hidden });
   const kal = kalYeni();
   const ht = $("#hseChk").checked ? hse.top() : null;   // HSEmotion: yalnız sınıf, oran ve valence/arousal (görüntü değil)
   let yedek = null;
@@ -163,10 +163,13 @@ async function sendMetrics() {
     const ham = analyzer.hamAl ? analyzer.hamAl() : null;
     if (ham) { ham.islemeFps = sonIsleme.fps != null ? +sonIsleme.fps.toFixed(1) : null; ham.isciGecikmeMs = sonIsleme.gecikmeMs;
       const k = gaze?.kaymaBilgi?.(); if (k) ham.bakisKayma = k;   // seçilen modele uygulanan ders tıklaması kayma düzeltmesi (ekran px)
-      const bf = window.BakisOlcum?.basFark(gaze?.report?.basRef, ham.pose3); if (bf) ham.basFark = bf; }   // kalibrasyondaki baş pozuna göre fark
+      const bf = window.BakisOlcum?.basFark(gaze?.report?.basRef, ham.pose3); if (bf) ham.basFark = bf;   // kalibrasyondaki baş pozuna göre fark
+      // 09.12: karar girdileri de kayda girer (son karede yüz, baş alan dışına taşıyor mu) ve HSE gelmediyse nedeni
+      ham.sonKareYuz = s.face ? 1 : 0; ham.basTasma = s.basTasma ? 1 : 0;
+      if (!ht) ham.hseDurum = DikkatKarar.hseNeden({ acik: $("#hseChk").checked, gizli: document.hidden, occluded: hse.occluded, status: hse.status, probs: hse.probs }); }
     tiklamaHatalariGonder(ham?.pose3 || null);
     const govde = { code: CODE, sid: SID, attention: s.attention, energy: s.energy, emotion: s.emotion,
-      face: s.face, lookingAway: away, eyesClosed: s.eyesClosed, tabHidden: document.hidden, odakYok: !document.hasFocus(), gaze: g, ekran: ekranBilgi(), kurulum, ...kal,
+      face: DikkatKarar.yuzVar(ham, s.face), lookingAway: away, eyesClosed: s.eyesClosed, tabHidden: document.hidden, odakYok: !document.hasFocus(), gaze: g, ekran: ekranBilgi(), kurulum, ...kal,
       hse: ht ? { top: ht.name, p: ht.p, valence: hse.valence, arousal: hse.arousal } : null, ...(ham ? { ham } : {}) };
     const t = Date.now();
     // Yerel yedek (bellekte): gönderilen gövdenin aynısı + gönderim zamanı + sunucu yanıtı (başarısız gönderim de kalır)

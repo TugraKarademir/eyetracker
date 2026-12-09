@@ -345,6 +345,9 @@ class SunucuOrnek(unittest.TestCase):
         self.assertEqual(h, {"n": 3, "yaw": {"ort": 0.1}, "derin": {}, "ifade": None})
         self.assertIsNone(server.temiz_ham({"ad": "x"}))
         self.assertIsNone(server.temiz_ham(None))
+        # 09.12: HSE gelmeme nedeni yalnız bilinen değerlerle kalır
+        self.assertEqual(server.temiz_ham({"n": 2, "hseDurum": "el_ortuyor"}), {"n": 2, "hseDurum": "el_ortuyor"})
+        self.assertEqual(server.temiz_ham({"n": 2, "hseDurum": "<b>"}), {"n": 2})
 
     def test_metrics_coarse_bakis_saklamaz(self):
         kod, _, sid = self.ogrenci()

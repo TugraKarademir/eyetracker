@@ -651,6 +651,11 @@ def kamera_isik(test_dir, code, sid):
     return r
 
 
+# Örnekteki bakış noktası zamanı gönderim anına göre ms (pencere ≈2 sn). Daha eskisi o örneğe ait değildir: 09.12'ye kadar bakış
+# testinden dönünce ilk örneğe ~20 sn önceki noktalar giriyordu (student.js düzeltildi; eski kayıtlar burada ayıklanır).
+BAKIS_ESKI_MS = -3000
+
+
 def ogrenci(con, code, sid, test_dir=None):
     s = _sorgu(con, "SELECT * FROM students WHERE lesson_code=? AND sid=?", code, sid)
     if not s:
@@ -663,6 +668,8 @@ def ogrenci(con, code, sid, test_dir=None):
             continue
         for p in _j(r["gaze"], []) or []:
             try:
+                if p[0] < BAKIS_ESKI_MS:   # 09.12: örnek penceresinden (≈2 sn) eski nokta: bakış testinden kalma, örneğe ait değil
+                    continue
                 bakis.append([round(r["t"] * 1000 + p[0]), p[1], p[2]])
             except (TypeError, IndexError):
                 continue
