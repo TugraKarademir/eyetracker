@@ -572,7 +572,7 @@ def ders(con, code, test_dir=None):
 
 
 # ---- 09.12: dosyadaki yeni veriler (koyu-beyaz karşılaştırması, kamera/ışık olayları). Yalnız kayıtta olan gösterilir; yoksa None.
-_KB_ALAN = ("karsilastirma", "parlaklik", "model", "dersModeli", "ton", "hata")
+_KB_ALAN = ("surum", "karsilastirma", "parlaklik", "model", "dersModeli", "dersModeliOnce", "noktaKaynagi", "ton", "hata")
 _GUVENLI = re.compile(r"^[\w.-]+$")
 
 

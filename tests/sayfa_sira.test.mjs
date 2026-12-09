@@ -23,7 +23,20 @@ assert.match(ogr, /KameraMod\.coz\([^)]*\)[^\n]*neden: "acilis"/, "student.js: k
 assert.match(sayfa, /yuzPay = Kirpma\.yuzPay\(f\.box, k, vw, vh\)/, "kamera ayarı yüz payını Kirpma.yuzPay ile ölçmüyor");
 const ton = sayfa.slice(sayfa.indexOf("async function tonaGec"), sayfa.indexOf("async function beyazTur"));
 assert.match(ton, /#gTxt"\)\.innerHTML = metin/, "ton beklemesinde talimat kutusu boş");
-assert.equal((sayfa.match(/await tonaGec\([A-Z_]+, "[^"]+"/g) || []).length, 2, "tonaGec çağrıları metin vermiyor");
+assert.equal((sayfa.match(/await tonaGec\([A-Z_]+, "[^"]+"/g) || []).length, 1, "tonaGec çağrıları metin vermiyor");
+// 09.12 (2. sürüm): beyaz bölüm mevcut modeli ders tonunda düzeltir: uyarı ortada, önce ölçülen 5 tıklama sonra öğretilir, sonra kontrol, sonra derse aktarım
+{
+  const bt = sayfa.slice(sayfa.indexOf("async function beyazTur"), sayfa.indexOf("async function bakarakKalibrasyon"));
+  assert.match(bt, /tonaGec\(DERS_TON, "Ekran beyaza dönüyor[^"]*", true,\s*\{ x: Math\.round\(innerWidth \/ 2\), y: Math\.round\(innerHeight \/ 2\) \}\)/, "beyaz uyarısı ortada değil");
+  const i1 = bt.indexOf('tiklamaTuru(O, "beyaz_once")'), i2 = bt.indexOf("ogret(b.win"), i3 = bt.indexOf('tiklamaTuru(K, "beyaz_kontrol")'), i4 = bt.indexOf('$("#saveBtn").onclick()');
+  assert.ok(i1 > 0 && i1 < i2 && i2 < i3 && i3 < i4, "beyaz bölüm sırası yanlış (ölç → düzelt → kontrol → aktar)");
+  assert.match(bt, /uzakNoktalar\(onceki, 10\)/, "beyaz noktaları kullanılmamış yerlerden seçilmiyor");
+  assert.doesNotMatch(bt, /new GazeModel\(\); m\.fit/, "beyazda sıfırdan model kuruluyor");
+  const tk = sayfa.slice(sayfa.indexOf('document.addEventListener("pointerdown"'), sayfa.indexOf("// ---- Göz/yüz profili"));
+  assert.match(tk, /const ogrenir = !dogrula \|\| \(\(dogrula === "kontrol" \|\| dogrula === "beyaz_kontrol"\) && ADIM_OGRET\);/, "beyaz ölçüm tıklaması hemen öğretiliyor");
+  assert.match(tk, /if \(dogrula === "beyaz_once"\) BEYAZ_BEKLEYEN\.push/, "beyaz düzeltme tıklaması saklanmıyor");
+  assert.match(sayfa, /if \(guide\.bitince\) \{ const f = guide\.bitince; guide = null; f\(\); return; \}/, "tıklamalı tur bitince sürmüyor");
+}
 assert.match(ton, /visibility = "hidden"/, "ton beklemesinden sonra kutu gizlenmiyor");
 // 09.12: konum düzeltmesi öğrenci "Başla"ya basmadan nokta göstermez; makul olmayan ölçek uygulanmaz
 const kd = ogr.slice(ogr.indexOf("async function konumDuzelt"), ogr.indexOf("async function dersSonuKontrolu"));
@@ -38,9 +51,8 @@ const tonF = sayfa.slice(sayfa.indexOf("function ekranTonu"), sayfa.indexOf("fun
 assert.match(tonF, /transition/, "ekran tonu geçişi ani");
 // 09.12: içi boş talimat kutusu hiçbir adımda görünmez (ekranın sol üst çeyreğinde boş sarı kutu kalıyordu)
 assert.match(sayfa, /#guide:has\(> ?#gTxt:empty\) ?\{[^}]*display: ?none !important/, "boş talimat kutusu gizlenmiyor");
-// 09.12: ton geçişi uyarısı bir sonraki noktanın yerinde (uzak köşede değil)
+// 09.12: ton geçişi uyarısı verilen yerde (2. sürüm: beyaz uyarısı ekranın ortasında, yukarıda sınanır)
 assert.match(ton, /async function tonaGec\(renk, metin, gecis = false, q = null\)/, "tonaGec nokta almıyor");
-assert.equal((sayfa.match(/await tonaGec\([A-Z_]+, "[^"]+", (true|false), [KB]\[0\]\)/g) || []).length, 2, "tonaGec çağrıları sonraki noktayı vermiyor");
 // 09.12: kamera konumu sorusu (zorunlu, kameraya göre hatırlanır) ve kayıtlara girişi
 assert.match(sayfa, /id="ayarKamYer"/, "kamera konumu sorusu yok");
 assert.match(sayfa, /id="ayarKamTur"/, "kamera türü sorusu yok");

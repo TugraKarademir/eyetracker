@@ -303,7 +303,7 @@ function wgyEkle(win, sx, sy, tekrar = 1) {
 // seçilir, SONRA her biri 9 kopyaya açılır (≤900 satır). λ oturum başına seçilir: p_eff × {1e-3, 1e-2, 1e-1, 1, 10} ızgarasında
 // gruplu birini-dışarıda-bırak (grup = bir bakarak noktası / bir düzeltme tıklaması, tüm kareleri ve kopyalarıyla). Yalnız
 // kalibrasyon verisi kullanılır; kontrol ve GazeLab sonuçları seçime hiç girmez.
-const RE = { EN_COK_KARE: 100, MIN_KARE: 10, FAZ_ART: ["bakarak", "duzeltme"], FAZ_TEK: ["gazelab_dogrulama", "kontrol", "isi_testi", "bas_turu", "koyu_kontrol", "beyaz_bakarak", "beyaz_kontrol", "izleme"],   // koyu/beyaz (09.12): karma/karmaH/reL de ölçülsün   // bas_turu: yalnız karmaH için (reL baş turu verisini kullanmaz)
+const RE = { EN_COK_KARE: 100, MIN_KARE: 10, FAZ_ART: ["bakarak", "duzeltme"], FAZ_TEK: ["gazelab_dogrulama", "kontrol", "isi_testi", "bas_turu", "beyaz_once", "beyaz_kontrol", "izleme"],   // koyu/beyaz (09.12): karma/karmaH/reL de ölçülsün   // bas_turu: yalnız karmaH için (reL baş turu verisini kullanmaz)
   kareler: [], model: null, kurulum: [], hata: 0, sonHata: null, sure: { tek: { n: 0, ms: 0 }, art: { n: 0, ms: 0 } } };
 function reKanca(p) {   // gaze.js onLandmarks: aynı karenin piksel yüz noktaları
   const l = gaze?.latest, faz = GLK.cur?.stimulus_id; if (!l || typeof reOznitelik !== "function") return;
@@ -721,7 +721,8 @@ document.addEventListener("pointerdown", async (e) => {
   // 2) Sonra öğret (tüm yöntemlere) — doğrulama noktaları hariç
   // Düzeltme tıklaması bir bakarak noktası kadar (~8 satır) ağırlık alır: tıklama kesin bakış kanıtı ve daha yeni (kaymayı düzeltir)
   const tekrar = bakarakTamam ? Math.max(1, Math.round(8 / feats.length)) : 1;
-  const ogrenir = !dogrula || (dogrula === "kontrol" && ADIM_OGRET);
+  const ogrenir = !dogrula || ((dogrula === "kontrol" || dogrula === "beyaz_kontrol") && ADIM_OGRET);
+  if (dogrula === "beyaz_once") BEYAZ_BEKLEYEN.push({ win, sx, sy, g: `bo${clicks.length}`, tekrar });   // beyaz düzeltme: tur sonunda öğretilir
   if (ogrenir) { ogret(win, sx, sy, `${dogrula ? "k" : "t"}${clicks.length}`, tekrar); if (bakarakTamam) karmaHTaze(`tıklama ${clicks.length}`); }
   if (!dogrula) {
     wgOgret(cx, cy);
@@ -861,7 +862,8 @@ function guideShow() {
   t.el = document.createElement("div"); t.el.className = "tgt tek"; t.el.style.left = t.x + "px"; t.el.style.top = t.y + "px"; document.body.append(t.el);
   if (guide.bakarak) { t.el.classList.add("bakis"); $("#guide").style.visibility = "hidden"; return; }   // bakarak/baş turu: talimatı çağıran yazar
   const kalan = `<br><span style="font-size:12px;opacity:.8">kalan ${guide.targets.length}</span>`;
-  noktaEtiket(t, guide.dogrula ? `kontrol: bakın, bir kez tıklayın${kalan}`
+  noktaEtiket(t, guide.dogrula && guide.dogrula !== "beyaz_once" ? `kontrol: bakın, bir kez tıklayın${kalan}`
+    : guide.dogrula === "beyaz_once" ? `bakın, bir kez tıklayın${kalan}`
     : guide.round === "düzeltme" ? `bakın, bir kez tıklayın${kalan}`
     : `bakın, üstüne tıklayın<br><span style="font-size:12px;opacity:.8">tur ${guide.round}/${AKIS.TUR} · kalan ${guide.targets.length}</span>`);
   $("#gTxt").innerHTML = ""; yerlestir(); $("#guide").style.visibility = "hidden";
@@ -1184,40 +1186,13 @@ function hazirKarti(baslik, metin, dugme = "Başla") {   // 09.12: düğme yazı
     k.querySelector("button").onclick = (e) => { e.stopPropagation(); k.remove(); setTimeout(ok, 400); };
   });
 }
-// ---- Koyu-beyaz karşılaştırması (09.12.2026, kullanıcı kararı): amaç koyu ve beyaz ekranın hangisinde bakış sonucunun iyi
-// olduğunu görmek. Koyu kalibrasyon bitip model kaydedildikten sonra (derste o model kullanılmaya devam eder): koyu ekranda 5 kontrol
-// noktası, sonra ders tonunda (?ton=, öğrenci sayfasının gerçek arka planı; yoksa açık tema rengi) 9 bakış + aynı 5 kontrol noktası.
-// Hepsi yalnız bakış, bakarak kalibrasyonla aynı süreler. Eşit karşılaştırma: aynı tür ana model yalnız 9 bakış noktasıyla iki kez
-// kurulur (koyu9: kalibrasyonun koyu bakarak adımı, beyaz9: beyaz bakış adımı); ikisi ve derste kullanılan model iki kontrolde ölçülür.
-// Kareler "koyu_kontrol" / "beyaz_bakarak" / "beyaz_kontrol" aşamasıyla kayda girer; beyaz turun parlaklığı derste ışık uyarısının referansıdır.
+// ---- Ders ekranı tonu (09.12.2026, kullanıcı kararı): kalibrasyon koyu ekranda, ders beyaz ekranda. beyazTur ders tonunda mevcut modeli düzeltir.
 const DERS_TON = new URLSearchParams(location.search).get("ton") || "#f6f7f9", KOYU_TON = "#0f141b";   // QS burada henüz tanımlı değil
-let BEYAZ_SONUC = null, KOYU9 = null;
+let BEYAZ_SONUC = null;
 // 09.12: ton geçişi yumuşak (koyudan beyaza tek karede geçmek gözü rahatsız ediyordu); TON_GECIS_MS boyunca renk yavaşça değişir
 const TON_GECIS_MS = 2500;
 function ekranTonu(renk) {
   for (const el of [document.documentElement, document.body]) { el.style.transition = `background-color ${TON_GECIS_MS}ms ease-in-out`; el.style.backgroundColor = renk || ""; }
-}
-// Noktaları sırayla gösterir (yalnız bakış, bakarak kalibrasyonla aynı süreler); her noktanın tutulan karelerinin öznitelikleri (F)
-// ve o anki bütün modellerin tahminleri döner. Karşılaştırma modelleri (koyu9/beyaz9) sonra aynı karelerle eklenir.
-async function bakisNoktalari(P, tur, no0, top, parlak) {
-  const N = [];
-  for (let i = 0; i < P.length; i++) {
-    const q = P[i];
-    guide = { round: tur, targets: [q], total: top, startN: 0, ozet: "", meds: [], bakarak: true };
-    guideShow(); q.el?.classList.add("bakis"); if (q.el) q.el.style.animationDuration = `${BAKIS.BEKLE + BAKIS.TOPLA}s`;
-    noktaEtiket(q, `sadece bakın — tıklamayın<br><span style="font-size:12px;opacity:.8">nokta ${no0 + i + 1}/${top}</span>`);
-    const t0 = performance.now() / 1000;
-    await sleep((BAKIS.BEKLE + BAKIS.TOPLA) * 1000);
-    const S = buf.filter((b) => !b.blink && b.t >= t0 + BAKIS.BEKLE && b.t <= t0 + BAKIS.BEKLE + BAKIS.TOPLA);
-    const rows = S.map((b) => gzModelFeatures(b.raw)), temiz = rows.length >= 3 ? gzDropOutliers(rows) : rows;
-    const tut = S.filter((_, k) => temiz.includes(rows[k])), o = gaze._off(), tahmin = {};
-    for (const b of tut) {
-      for (const [k, p] of Object.entries(glTahmin(b, o))) (tahmin[k] ||= []).push(p);
-      if (Number.isFinite(b.q?.[0])) parlak.push(b.q[0]);
-    }
-    N.push({ tur, hedef: [q.x, q.y], tahmin, kare: S.length, tutulan: tut.length, F: tut.map((b) => gzModelFeatures(b.raw)), o });
-  }
-  return N;
 }
 // Ton değişimi: kamera yeni tona uysun (otomatik pozlama, 3 sn), sonra derste olduğu gibi kilitlensin
 // 09.12: bekleme sırasında talimat kutusu boş görünüyordu (içi boş sarı kutu); şimdi ne olduğunu yazar, noktalardan önce gizlenir
@@ -1271,44 +1246,58 @@ async function hareketliHedef() {
   } catch (e) { tlog(`İZLEME yapılamadı: ${e?.message || e}`); }
   finally { document.querySelectorAll(".tgt").forEach((n) => n.remove()); noktaEtiketSil(); guide = null; }
 }
+// 09.12 (2. sürüm, kullanıcı kararı): beyaz bölüm sıfırdan model kurmaz; mevcut modelin üstünden ders tonunda düzeltir.
+// Ortada "ekran beyaza dönüyor" uyarısı → 5 tıklama (beyaz_once: öğretilmeden ölçülür, tur sonunda hepsi öğretilir = düzeltme)
+// → 5 tıklama (beyaz_kontrol: düzeltilmiş modelle ölçülür; ADIM_OGRET açıksa sonra öğretilir). Noktalar daha önce kullanılmamış yerlerden
+// seçilir (model o noktaları görmüş olmasın); koyu ekrandaki karşılaştırma, koyu kontrol tıklamalarıdır (onlar da görülmemiş noktalar).
+// Düzeltilmiş modeller derse aktarılır (seçim kuralı aynı; kayıt yenilenir).
+let BEYAZ_BEKLEYEN = [];
+function tiklamaTuru(P, dogrula) {   // guide üzerinden tıklamalı tur; son nokta tıklanınca söz çözülür (guideDone → bitince)
+  return new Promise((bitti) => {
+    guide = { round: dogrula, dogrula, targets: P.map((q) => ({ x: q.x, y: q.y })), total: P.length, startN: clicks.length, ozet: "", meds: [], bitince: bitti };
+    $("#guide").style.display = "block"; guideShow();
+  });
+}
+function modelYenile() { if (F.length) { model = new GazeModel(); model.fit(F, Y); bizAKur(); wgyKur(); } }
 async function beyazTur() {
-  const parlak = { koyu: [], ders: [] }, K = kontrolNoktalari(), B = bakisDesen(), top = K.length + B.length + K.length;
-  for (const r of KARE.kareler) if (r.a === "bakarak" && Number.isFinite(r.q?.[0])) parlak.koyu.push(r.q[0]);   // koyu bakış noktalarının kareleri
-  await hazirKarti("⬛⬜ Son bölüm: koyu ve beyaz ekran", `Önce bu koyu ekranda ${K.length}, sonra ekran ders sayfası gibi beyaz olunca ${B.length + K.length} <b>sarı nokta</b> çıkacak (yaklaşık ${Math.round(top * (BAKIS.BEKLE + BAKIS.TOPLA) + 6)} sn).<br>Her noktaya <b>bakın</b>, tıklamayın. Başınızı oynatmayın.`, "Başla");
-  tlog(`KOYU-BEYAZ karşılaştırması başladı: koyu ${KOYU_TON} ${K.length} kontrol → beyaz ${DERS_TON} ${B.length} bakış + ${K.length} kontrol (aynı noktalar, yalnız bakış; her tonda 3 sn kamera uyumu + kilit)`);
-  const N = [];
+  const onceki = [...clicks.map((c) => ({ x: c.x, y: c.y })), ...bakisNokta.map((q) => ({ x: q.x, y: q.y }))];
+  const U = uzakNoktalar(onceki, 10);
+  let O = U.filter((_, i) => i % 2 === 0), K = U.filter((_, i) => i % 2 === 1), noktaKaynagi = "kullanılmamış yerler";
+  if (O.length < 5 || K.length < 5) { O = dogrulamaNoktalari(); K = kontrolNoktalari(); noktaKaynagi = "önceki nokta yerleri (boş yer kalmadı; model bu yerleri görmüş olabilir)"; }
+  const dersOnce = SON_AKTARIM?.kod || "biz";
+  await hazirKarti("⬜ Son bölüm: ders ekranı tonu", `Ekran ders sayfası gibi <b>beyaza dönecek</b>. Sonra ${O.length + K.length} sarı nokta çıkacak: <b>her birine bakın ve bir kez tıklayın</b>.`, "Başla");
+  tlog(`BEYAZ (ders tonu ${DERS_TON}) başladı: mevcut model (${dersOnce}) üstünden ${O.length} düzeltme + ${K.length} kontrol tıklaması (${noktaKaynagi})`);
+  BEYAZ_BEKLEYEN = [];
   try {
-    $("#guide").style.display = "block";
-    await tonaGec(KOYU_TON, "Hazırlanıyor… (3 sn)<br><small>Sarı nokta burada çıkacak; yalnız bakın, tıklamayın.</small>", false, K[0]);
-    glFazBasla("koyu_kontrol");
-    N.push(...await bakisNoktalari(K, "koyu_kontrol", 0, top, []));
-    await tonaGec(DERS_TON, "Ekran yavaşça beyaza dönüyor, kamera uyum sağlıyor… (5 sn)<br><small>Buraya bakmaya devam edin; sarı nokta burada çıkacak.</small>", true, B[0]);
-    glFazBasla("beyaz_bakarak");
-    N.push(...await bakisNoktalari(B, "beyaz_bakarak", K.length, top, parlak.ders));
-    glFazBasla("beyaz_kontrol");
-    N.push(...await bakisNoktalari(K, "beyaz_kontrol", K.length + B.length, top, parlak.ders));
+    await tonaGec(DERS_TON, "Ekran beyaza dönüyor, kamera uyum sağlıyor… (5 sn)<br><small>Ekranın ortasına bakın; sarı noktalar sonra çıkacak.</small>", true,
+      { x: Math.round(innerWidth / 2), y: Math.round(innerHeight / 2) });
+    glFazBasla("beyaz_once");
+    await tiklamaTuru(O, "beyaz_once");
     glFazBitir();
-    // Eşit karşılaştırma: aynı tür ana model, yalnız 9 bakış noktasıyla; biri koyu (kalibrasyonun bakarak adımı), biri beyaz
-    const kur = (F, Y) => { if (!F || F.length < 30) return null; const m = new GazeModel(); m.fit(F, Y); return m; };
-    const Fb = [], Yb = [];
-    for (const p of N) if (p.tur === "beyaz_bakarak") for (const f of p.F) { Fb.push(f); Yb.push([p.hedef[0] + p.o.x, p.hedef[1] + p.o.y]); }
-    const M = { koyu9: kur(KOYU9?.F, KOYU9?.Y), beyaz9: kur(Fb, Yb) };
-    for (const p of N) {
-      if (p.tur !== "beyaz_bakarak") for (const [k, m] of Object.entries(M)) if (m)
-        p.tahmin[k] = p.F.map((f) => { const q = m.predict(f); return [q[0] - p.o.x, q[1] - p.o.y]; }).filter((q) => q.every(Number.isFinite));
-      delete p.F; delete p.o;
-    }
+    const B = BEYAZ_BEKLEYEN.splice(0);
+    for (const b of B) ogret(b.win, b.sx, b.sy, b.g, b.tekrar);   // düzeltme: ölçülen beyaz tıklamaları şimdi bütün modellere öğretilir
+    modelYenile(); await adimSonuKur("beyaz düzeltme sonu");
+    tlog(`  beyaz düzeltme: ${B.length} tıklama öğretildi`);
+    glFazBasla("beyaz_kontrol");
+    await tiklamaTuru(K, "beyaz_kontrol");
+    glFazBitir();
+    if (ADIM_OGRET) await adimSonuKur("beyaz kontrol sonu");
+    $("#saveBtn").onclick();   // düzeltilmiş modeller derse (SON_AKTARIM yenilenir)
     const med = TonIsik.medyan, yuv = (v) => (v == null ? null : Math.round(v)), ders = SON_AKTARIM?.kod || "biz";
-    BEYAZ_SONUC = { ton: { koyu: KOYU_TON, ders: DERS_TON }, dersModeli: ders, karsilastirma: TonIsik.karsilastirma(N),
-      model: { koyu9: KOYU9 ? KOYU9.F.length : 0, beyaz9: Fb.length },
-      parlaklik: { koyu: yuv(med(parlak.koyu)), ders: yuv(med(parlak.ders)) },
-      noktalar: N.map((p) => ({ tur: p.tur, hedef: p.hedef, kare: p.kare, tutulan: p.tutulan, hata: TonIsik.noktaOzet([p]) })) };
-    // Derste ışık uyarısının referansı: beyaz turdaki görüntü parlaklığı (ders ekranıyla aynı ton). Bu ders + öğrenciye bağlı.
+    const parlak = (A) => med(KARE.kareler.filter((r) => A.includes(r.a) && Number.isFinite(r.q?.[0])).map((r) => r.q[0]));
+    const T = ["beyaz_once", "beyaz_kontrol"];
+    BEYAZ_SONUC = { surum: 2, ton: { koyu: KOYU_TON, ders: DERS_TON }, dersModeli: ders, dersModeliOnce: dersOnce, noktaKaynagi,
+      karsilastirma: TonIsik.beyazKarsilastirma(clicks),
+      parlaklik: { koyu: yuv(parlak(["bakarak"])), ders: yuv(parlak(T)) },
+      noktalar: clicks.filter((c) => T.includes(c.dogrulama)).map((c) => ({ tur: c.dogrulama, hedef: [Math.round(c.x), Math.round(c.y)], ornek: c.ornek,
+        hata: Object.fromEntries(Object.entries(c.v || {}).map(([k, r]) => [k, r.err])) })) };
+    // Derste ışık uyarısının referansı: beyaz bölümdeki görüntü parlaklığı (ders ekranıyla aynı ton). Bu ders + öğrenciye bağlı.
     if (BAGLAM && BEYAZ_SONUC.parlaklik.ders != null) try { localStorage.setItem(`dn_isik_ref_${BAGLAM.ders}_${BAGLAM.sid}`, JSON.stringify({ ref: BEYAZ_SONUC.parlaklik.ders, t: Date.now() })); } catch {}
-    const C = BEYAZ_SONUC.karsilastirma, y = (k, ad) => (C[k] ? `${ad}: koyu ekranda ${C[k].koyu ?? "-"}, beyaz ekranda ${C[k].beyaz ?? "-"}` : `${ad}: yok`);
-    tlog(`KOYU-BEYAZ sonuç (kontrol medyan hata px, aynı 5 nokta) — ${y("koyu9", "koyu 9 noktayla kurulan")} | ${y("beyaz9", "beyaz 9 noktayla kurulan")} | ${y(ders, `derste kullanılan (${ders})`)} | parlaklık koyu ${BEYAZ_SONUC.parlaklik.koyu ?? "-"}, beyaz ${BEYAZ_SONUC.parlaklik.ders ?? "-"}`, { koyuBeyaz: BEYAZ_SONUC });
-  } catch (e) { tlog(`KOYU-BEYAZ hata: ${e.message}`); BEYAZ_SONUC = { hata: String(e.message || e) }; }
-  finally { glFazBitir(); document.querySelectorAll(".tgt").forEach((n) => n.remove()); noktaEtiketSil(); $("#guide").style.visibility = ""; guide = null; ekranTonu(""); }
+    const C = BEYAZ_SONUC.karsilastirma[ders], f = (v) => (v == null ? "-" : `${v} px`);
+    tlog(`BEYAZ sonuç (${ders}, medyan hata): koyu kontrol ${f(C?.koyu)} → beyaz düzeltmeden önce ${f(C?.once)} → sonra ${f(C?.sonra)} | parlaklık koyu ${BEYAZ_SONUC.parlaklik.koyu ?? "-"}, beyaz ${BEYAZ_SONUC.parlaklik.ders ?? "-"}`,
+      { beyaz: BEYAZ_SONUC.karsilastirma });
+  } catch (e) { tlog(`BEYAZ hata: ${e.message}`); BEYAZ_SONUC = { surum: 2, hata: String(e.message || e) }; }
+  finally { glFazBitir(); BEYAZ_BEKLEYEN = []; document.querySelectorAll(".tgt").forEach((n) => n.remove()); noktaEtiketSil(); $("#guide").style.visibility = ""; guide = null; ekranTonu(""); }
 }
 async function bakarakKalibrasyon() {
   if (!BAKIS.ACIK) return;
@@ -1349,7 +1338,6 @@ async function bakarakKalibrasyon() {
     }
   } finally { bakarakSuruyor = false; document.querySelectorAll(".tgt").forEach((n) => n.remove()); noktaEtiketSil(); $("#guide").style.visibility = ""; guide = null;
     GLK.baz = false; GLK.headBase = GL.headAverage(GLK.bazOrnek); glFazBitir(); }
-  KOYU9 = Fk.length >= 30 ? { F: Fk.slice(), Y: Yk.slice() } : null;   // 09.12 koyu-beyaz karşılaştırması: yalnız koyu 9 noktanın kareleri
   if (Fk.length >= 30) {
     bakarakTamam = true;
     F.push(...Fk); Y.push(...Yk);   // ana model: bakarak kareleri + sonra düzeltme tıklamaları
@@ -1621,7 +1609,7 @@ async function guideFinish(neden) {
     tlog("Tüm veri: konsolda copy(testLog) yazıp yapıştırabilirsiniz");
   }
   // Önce ısı verisi: ana kayıttaki ısı testi özeti (ayriGonderildi, isiTestiDosya) gönderimin gerçek sonucunu göstersin. Biri başarısız olsa da diğeri gider.
-  if (kayit && bakarakTamam) { await hareketliHedef(); await beyazTur(); }   // 09.12: önce hareketli nokta (koyu ekran), sonra aynı ölçüm ders tonunda (koyu model derste kalır)
+  if (kayit && bakarakTamam) { await hareketliHedef(); await beyazTur(); }   // 09.12: önce hareketli nokta (koyu ekran), sonra ders tonunda mevcut modelin düzeltilmesi (düzeltilmiş model derse gider)
   const isiDosya = await isiTestiGonder(null);
   await kareGonder();   // kare başına öznitelikler (ortak eğitim): ana kayıttan önce, ana kayıttaki "kare" özeti sonucu göstersin
   // glAcc, gösterilen modelle (aktarılan yöntem) aynı modelin GazeLab doğruluğu olmalı (08.12: kartta karmaH yanında ana modelin 133 px'i çıkıyordu)
@@ -1906,7 +1894,7 @@ function kareBaslik() {
   return { surum: 2, aciklama: "her satır bir MediaPipe karesi; a=aşama (GazeLab aşaması ya da ayar/profil_notr/profil_kapali/profil_kamera), t=aşama içi ms (gazelab recordings saati), h=[hedef x, hedef y, hedef no] pencere px (yoksa null), off=sayfa ofseti px; kalan anahtarlar static/kare_kayit.js başındaki açıklamada (kt, ep, ct, pf, q, b, ac, raw, p3, bs, ir, y2, wg, ku, re, lm, lmK; kırpma varken p3T, y2T, kuT; rehberli noktalarda reB). reBAtilan: gönderim sınırı için atılan büyük göz kesiti sayısı. olaylar: static/olay_gunlugu.js ([epoch ms, tür, veri])",
     bsAd: KARE.bsAd, ekran: [screen.width, screen.height], pencere: [innerWidth, innerHeight], dpr: devicePixelRatio, pencereKonum: [screenX, screenY],
     timeOrigin: Math.round(performance.timeOrigin), yazilim: YAZILIM,
-    ton: { koyu: KOYU_TON, ders: DERS_TON, asama: "beyaz_bakarak ve beyaz_kontrol aşamaları ders tonunda (ders), diğerleri koyu (koyu_kontrol dahil)" },   // 09.12 beyaz tur
+    ton: { koyu: KOYU_TON, ders: DERS_TON, asama: "beyaz_once ve beyaz_kontrol aşamaları ders tonunda (ders), diğerleri koyu" },   // 09.12 beyaz tur
     // aşama başına kare akışı kalitesi (kare_kayit.js kaliteSayaci). gozluk/n/tasma/hata önceden yanlışlıkla bu yorumun içinde kalmıştı (kayda girmiyordu)
     kalite: { tum: KARE.akis?.al() ?? null, ...Object.fromEntries(Object.entries(KARE.kalite).map(([a, s]) => [a, s.al()])) },
     gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kameraYeri: KAMERA_YERI, n: KARE.kareler.length, tasma: KARE.tasma, hata: KARE.hata,
@@ -1950,6 +1938,7 @@ async function guideDone(t) {
   if (!guide) return;
   t.el?.remove(); guide.targets = guide.targets.filter((x) => x !== t);
   if (guide.targets.length) { guideShow(); return; }
+  if (guide.bitince) { const f = guide.bitince; guide = null; f(); return; }   // beyaz bölümün tıklamalı turları (tiklamaTuru)
   tlog(guide.dogrula === "bakarak" ? "bakarak doğrulama tamamlandı" : guide.dogrula ? "doğrulama tamamlandı" : `tur ${guide.round} tamamlandı`);
   // Tur özeti: bu turdaki ölçülen hatalar (model her tıklamada güncellenir; turlar arası düşüş öğrenmeyi gösterir)
   const e = clicks.slice(guide.startN).filter((c) => c.err != null).map((c) => c.err);

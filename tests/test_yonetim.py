@@ -401,6 +401,18 @@ class YeniVeriTest(unittest.TestCase):
         self.assertEqual(yonetim.koyu_beyaz(self.dir, "../t1.json")["dersModeli"], "karmaH")
         self.assertIsNone(yonetim.koyu_beyaz(None, "t1.json"))
 
+    def test_koyu_beyaz_ikinci_surum(self):
+        # 09.12 2. sürüm: beyaz bölüm mevcut modeli düzeltir; sürüm, düzeltmeden önceki ders modeli ve nokta kaynağı da gelir
+        bt = {"surum": 2, "karsilastirma": {"karmaH": {"koyu": 110, "once": 200, "sonra": 130, "tonEtkisi": 90, "duzeltmeEtkisi": -70, "n": [5, 5, 5]}},
+              "dersModeli": "karmaH", "dersModeliOnce": "reL", "noktaKaynagi": "kullanılmamış yerler", "noktalar": [{"tur": "beyaz_once"}]}
+        self.yaz("v2.json", {"beyazTur": bt})
+        r = yonetim.koyu_beyaz(self.dir, "v2.json")
+        self.assertEqual(r["surum"], 2)
+        self.assertEqual(r["dersModeliOnce"], "reL")
+        self.assertEqual(r["noktaKaynagi"], "kullanılmamış yerler")
+        self.assertEqual(r["karsilastirma"]["karmaH"]["duzeltmeEtkisi"], -70)
+        self.assertNotIn("noktalar", r)
+
     def test_kamera_isik_olay_gunlugunden(self):
         sat = [
             {"olaylar": [[1000, "kamera", {"width": 1920, "height": 1080, "exposureMode": "manual", "exposureTime": 156.25,

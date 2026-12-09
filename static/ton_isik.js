@@ -39,6 +39,27 @@
     return o;
   }
 
+  // 2. sürüm (09.12, kullanıcı kararı): beyaz bölüm mevcut modelin üstünden tıklamayla düzeltir. C: tıklamalar
+  // [{ dogrulama, v: { yontem: { err } } }]; err tıklama öğretilmeden önceki hatadır. Yöntem başına medyan. Döner: { yontem: { n, medyan } }
+  function tiklamaOzet(C, dogrula) {
+    const H = {};
+    for (const c of C || []) if (c.dogrulama === dogrula) for (const [k, r] of Object.entries(c.v || {})) if (Number.isFinite(r?.err)) (H[k] ||= []).push(r.err);
+    const o = {};
+    for (const [k, e] of Object.entries(H)) o[k] = { n: e.length, medyan: Math.round(medyan(e)) };
+    return o;
+  }
+  // koyu: koyu ekrandaki kontrol tıklamaları; once: beyazda düzeltmeden önce; sonra: beyaz düzeltmeden sonra kontrol. Üçü de modelin
+  // görmediği noktalar. tonEtkisi = once - koyu (artı: beyaz ekran modeli bozuyor), duzeltmeEtkisi = sonra - once (eksi: düzeltme iyileştirdi).
+  function beyazKarsilastirma(C) {
+    const K = tiklamaOzet(C, "kontrol"), O = tiklamaOzet(C, "beyaz_once"), S = tiklamaOzet(C, "beyaz_kontrol"), o = {};
+    const fark = (a, b) => (a != null && b != null ? a - b : null);
+    for (const k of new Set([...Object.keys(K), ...Object.keys(O), ...Object.keys(S)])) {
+      const koyu = K[k]?.medyan ?? null, once = O[k]?.medyan ?? null, sonra = S[k]?.medyan ?? null;
+      o[k] = { koyu, once, sonra, tonEtkisi: fark(once, koyu), duzeltmeEtkisi: fark(sonra, once), n: [K[k]?.n ?? 0, O[k]?.n ?? 0, S[k]?.n ?? 0] };
+    }
+    return o;
+  }
+
   // Işık azalması: v = karenin parlaklığı (0-255), t = sn. Referans (ref) beyaz kalibrasyon turundaki parlaklıktır; yoksa dersin
   // ilk ILK_SN saniyesinin medyanı. Son PENCERE saniyenin medyanı referansın ORAN'ının ya da TABAN'ın altına düşüp en az SURE
   // saniye öyle kalırsa uyarı; sonra BEKLE saniye susar. Kısa karartılar (el, geçen biri) uyarı vermez.
@@ -63,5 +84,5 @@
     return { d, uyari, ref: d.ref, oran, deger: m };
   }
 
-  G.TonIsik = { medyan, noktaOzet, karsilastirma, isikIzle, VARS };
+  G.TonIsik = { medyan, noktaOzet, karsilastirma, tiklamaOzet, beyazKarsilastirma, isikIzle, VARS };
 })(typeof window !== "undefined" ? window : globalThis);

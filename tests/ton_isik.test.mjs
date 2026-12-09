@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const ctx = vm.createContext({ Math, Number, Object, Array, JSON });
 vm.runInContext(fs.readFileSync(new URL("../static/ton_isik.js", import.meta.url), "utf8"), ctx);
-const { medyan, isikIzle, noktaOzet, karsilastirma } = ctx.TonIsik;
+const { medyan, isikIzle, noktaOzet, karsilastirma, tiklamaOzet, beyazKarsilastirma } = ctx.TonIsik;
 const J = (x) => JSON.parse(JSON.stringify(x));
 
 assert.equal(medyan([3, 1, 2]), 2);
@@ -69,5 +69,21 @@ assert.equal(medyan([]), null);
     beyaz9: { koyu: 40, beyaz: 20, fark: -20, n: [1, 1] },
   });
   assert.deepEqual(J(karsilastirma([{ tur: "beyaz_kontrol", hedef: [0, 0], tahmin: { x: [[3, 4]] } }])), { x: { koyu: null, beyaz: 5, fark: null, n: [0, 1] } });
+}
+// 2. sürüm (09.12): tıklamalı ölçüm. Koyu kontrol, beyazda düzeltmeden önce, beyazda düzeltmeden sonra (hepsi görülmemiş noktalar)
+{
+  const C = [
+    { dogrulama: "kontrol", v: { biz: { err: 100 }, reL: { err: 80 } } },
+    { dogrulama: "kontrol", v: { biz: { err: 120 } } },
+    { dogrulama: "beyaz_once", v: { biz: { err: 200 }, reL: { err: 90 } } },
+    { dogrulama: "beyaz_kontrol", v: { biz: { err: 130 }, reL: { err: null } } },
+    { dogrulama: false, v: { biz: { err: 999 } } },
+  ];
+  assert.deepEqual(J(tiklamaOzet(C, "kontrol")), { biz: { n: 2, medyan: 110 }, reL: { n: 1, medyan: 80 } });
+  assert.deepEqual(J(beyazKarsilastirma(C)), {
+    biz: { koyu: 110, once: 200, sonra: 130, tonEtkisi: 90, duzeltmeEtkisi: -70, n: [2, 1, 1] },
+    reL: { koyu: 80, once: 90, sonra: null, tonEtkisi: 10, duzeltmeEtkisi: null, n: [1, 1, 0] },
+  });
+  assert.deepEqual(J(beyazKarsilastirma([])), {});
 }
 console.log("ton_isik: tamam");

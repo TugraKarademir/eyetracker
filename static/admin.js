@@ -1172,6 +1172,24 @@ function koyuBeyazHtml(den) {
   const px = (v) => (v == null ? YOK : `${Math.round(v)} px`);
   return S.map(([no, k]) => {
     if (k.hata) return `<p>Deneme ${no}: tamamlanamadı — ${esc(k.hata)}</p>`;
+    const fk = (v) => (v == null ? YOK : `${v > 0 ? "+" : ""}${Math.round(v)} px`);
+    if (k.surum === 2) {   // 09.12 2. sürüm: beyaz bölüm mevcut modeli ders tonunda tıklamayla düzeltir
+      const C = k.karsilastirma || {}, sira = [...(C[k.dersModeli] ? [k.dersModeli] : []), ...Object.keys(C).filter((x) => x !== k.dersModeli).sort()];
+      return `<p class="small">Deneme ${no} · ${ip("ekran tonları", "Kalibrasyon koyu tonda, beyaz bölüm ders ekranı tonunda yapılır.")}: koyu ${esc(k.ton?.koyu ?? "?")}, beyaz ${esc(k.ton?.ders ?? "?")} ·
+        ${ip("yüz parlaklığı", "Kamera karesi parlaklığının medyanı (0–255): koyu = bakarak kalibrasyon, beyaz = beyaz bölüm. Derste ışık uyarısının referansı beyaz değerdir.")}: koyu ${k.parlaklik?.koyu ?? YOK}, beyaz ${k.parlaklik?.ders ?? YOK} ·
+        ${ip("derse giden model", "Beyaz düzeltmeden sonra derse aktarılan yöntem; parantezde düzeltmeden önce aktarılan.")}: ${esc(k.dersModeli ?? YOK)} (önce ${esc(k.dersModeliOnce ?? YOK)}) ·
+        ${ip("noktalar", "Beyaz bölümün tıklama noktalarının nereden seçildiği. Kullanılmamış yerler: modelin daha önce görmediği noktalar (adil ölçüm).")}: ${esc(k.noktaKaynagi ?? YOK)}</p>
+        <div class="tbl"><table class="kb"><tr>${thIp("Model", "Bakış yöntemi; “derste kullanılan” beyaz düzeltmeden sonra derse aktarılandır.")}
+          ${thIp("Koyu ekran kontrol", "Koyu ekrandaki kontrol tıklamalarında medyan hata (px). Her nokta öğretilmeden önce ölçülür.")}
+          ${thIp("Beyaz, düzeltmeden önce", "Ders tonunda ilk 5 tıklamada medyan hata (px): mevcut model, hiç düzeltilmeden.")}
+          ${thIp("Beyaz, düzeltmeden sonra", "İlk 5 tıklama modele öğretildikten sonra, yeni 5 kontrol tıklamasında medyan hata (px).")}
+          ${thIp("Ton etkisi", "Beyaz düzeltmeden önce − koyu kontrol (px). Artı: beyaz ekran modeli bozuyor.")}
+          ${thIp("Düzeltme etkisi", "Beyaz düzeltmeden sonra − önce (px). Eksi: düzeltme hatayı azalttı.")}
+          ${thIp("Nokta", "Hesaba giren tıklama sayısı: koyu kontrol / beyaz önce / beyaz sonra.")}</tr>
+        ${sira.map((m) => { const c = C[m]; return `<tr><td>${esc(m)}${m === k.dersModeli ? " <span class=\"muted small\">(derste kullanılan)</span>" : ""}</td>
+          <td class="num">${px(c.koyu)}</td><td class="num">${px(c.once)}</td><td class="num">${px(c.sonra)}</td>
+          <td class="num">${fk(c.tonEtkisi)}</td><td class="num">${fk(c.duzeltmeEtkisi)}</td><td class="num">${(c.n || []).join(" / ")}</td></tr>`; }).join("")}</table></div>`;
+    }
     const C = k.karsilastirma || {}, sira = [...["koyu9", "beyaz9", k.dersModeli].filter((x) => x && C[x]), ...Object.keys(C).filter((x) => !["koyu9", "beyaz9", k.dersModeli].includes(x)).sort()];
     return `<p class="small">Deneme ${no} · ${ip("ekran tonları", "Turlarda kullanılan ekran arka plan tonları (koyu ve ders ekranı tonu).")}: koyu ${esc(k.ton?.koyu ?? "?")}, beyaz ${esc(k.ton?.ders ?? "?")} ·
       ${ip("yüz parlaklığı", "Her turda kamera karesi parlaklığının medyanı (0–255).")}: koyu ${k.parlaklik?.koyu ?? YOK}, beyaz ${k.parlaklik?.ders ?? YOK} ·
@@ -1182,9 +1200,9 @@ function koyuBeyazHtml(den) {
         ${thIp("Fark (beyaz − koyu)", "Beyaz ekrandaki hata eksi koyu ekrandaki hata (px); artı = beyazda daha kötü.")}
         ${thIp("Nokta", "Hesaba giren kontrol noktası sayısı: koyu / beyaz.")}</tr>
       ${sira.map((m) => { const c = C[m]; return `<tr><td>${esc(KB_AD[m] || m)}${m === k.dersModeli ? " <span class=\"muted small\">(derste kullanılan)</span>" : ""}</td>
-        <td class="num">${px(c.koyu)}</td><td class="num">${px(c.beyaz)}</td><td class="num">${c.fark == null ? YOK : `${c.fark > 0 ? "+" : ""}${Math.round(c.fark)} px`}</td>
+        <td class="num">${px(c.koyu)}</td><td class="num">${px(c.beyaz)}</td><td class="num">${fk(c.fark)}</td>
         <td class="num">${(c.n || []).join(" / ")}</td></tr>`; }).join("")}</table></div>`;
-  }).join("") + `<div class="note">Aynı 5 kontrol noktasında, yalnız bakılarak ölçülen medyan hata (küçük daha iyi). "Koyu/beyaz 9 noktayla kurulan" modeller aynı türde ve yalnız o tondaki 9 bakış noktasıyla kurulur; eşit karşılaştırma bunlardır. Ayrıntılı noktalar kayıt dosyasında.</div>`;
+  }).join("") + `<div class="note">Aynı 5 kontrol noktasında, yalnız bakılarak ölçülen medyan hata (küçük daha iyi). "Koyu/beyaz 9 noktayla kurulan" modeller aynı türde ve yalnız o tondaki 9 bakış noktasıyla kurulur; eşit karşılaştırma bunlardır. Ayrıntılı noktalar kayıt dosyasında. 09.12 sonrası denemelerde (2. sürüm) beyaz bölüm sıfırdan model kurmaz; mevcut modeli ders tonunda tıklamayla düzeltir ve düzeltilmiş model derse gider.</div>`;
 }
 // 09.12: ders olay günlüğünden kamera ve ışık (ders_olay/<DERS>_<sid>.jsonl)
 function kameraIsikHtml(k) {
