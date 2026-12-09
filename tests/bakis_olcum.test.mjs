@@ -46,7 +46,10 @@ assert.equal(Y.dersCsvSatirlari(K).length, 1);
 // 5) kontrol: ölçüm sürerken g.olcumHedef hedefi, sırayı, türü ve aşamayı taşır; bitince silinir
 {
   const el = () => ({ style: {}, remove() {}, className: "", innerHTML: "" });
-  Object.assign(ctx, { document: { head: { insertAdjacentHTML() {} }, body: { append() {} }, createElement: el, fullscreenElement: null }, innerWidth: 1000, innerHeight: 500 });
+  const dinle = new Set();
+  const doc = { head: { insertAdjacentHTML() {} }, body: { append() {} }, createElement: el, fullscreenElement: null, hidden: false,
+    addEventListener: (_, f) => dinle.add(f), removeEventListener: (_, f) => dinle.delete(f) };
+  Object.assign(ctx, { document: doc, innerWidth: 1000, innerHeight: 500 });
   const B = ctx.BakisOlcum; B.O.SETTLE = 30; B.O.COLLECT = 30;
   const goruldu = [];
   const g = { hist: [], diag: {}, _off: () => ({ x: 0, y: 0 }), model: { predict: () => null }, showDot: false, setShowDot() {} };
@@ -57,5 +60,10 @@ assert.equal(Y.dersCsvSatirlari(K).length, 1);
   const ilk = goruldu.find((h) => h.sira === 1), ikinci = goruldu.find((h) => h.sira === 2);
   assert.deepEqual([ilk.x, ilk.y, ilk.tur], [500, 250, "ders_sonu"]); assert.deepEqual([ikinci.x, ikinci.y], [100, 100]);
   assert.ok(goruldu.some((h) => h.asama === "yerlesme") && goruldu.some((h) => h.asama === "toplama"));
+  assert.equal(L[0].gizli, false); assert.equal(dinle.size, 0, "görünürlük dinleyicisi kaldırılmadı");
+  // 09.12: nokta sürerken sekme gizlenip geri gelse de nokta "gizli" işaretlenir
+  setTimeout(() => { doc.hidden = true; dinle.forEach((f) => f()); doc.hidden = false; dinle.forEach((f) => f()); }, 10);
+  const G = await B.kontrol(g, [[0.5, 0.5]], "ders_ici", () => "");
+  assert.equal(G[0].gizli, true); assert.equal(dinle.size, 0);
 }
 console.log("bakis_olcum: tamam");

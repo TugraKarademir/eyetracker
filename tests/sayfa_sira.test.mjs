@@ -70,4 +70,19 @@ assert.match(sayfa, /function hazirKarti\(baslik, metin, dugme = "Başla"\)/, "k
 assert.match(sayfa, /hazirKarti\(`🎯 Hareketli nokta \(\$\{S\} sn\)`, `[^`]+`, "Başla"\)/, "hareketli nokta kartı düğme yazısı vermiyor");
 // 09.12: ton geçişinde önceki noktanın sarı halkası ve etiketi kalmaz (uyarı sol üstte, eski nokta sağ altta kalıyordu)
 assert.match(ton, /async function tonaGec[^\n]*\n  document\.querySelectorAll\("\.tgt"\)\.forEach\(\(n\) => n\.remove\(\)\); noktaEtiketSil\(\);/, "ton geçişinde eski nokta kalıyor");
+// 09.12 (WTD2SE incelemesi): ölçüm gönderilmeyen sürede (bakış testi, duraklatma) biriken bakış noktaları ve ham pencere atılır;
+// işlenen kare/sn tabanı sıfırlanır (yoksa testten sonraki ilk örneğe 20 sn önceki noktalar giriyordu)
+{
+  const ogr = fs.readFileSync(new URL("../static/student.js", import.meta.url), "utf8").split("\r\n").join("\n");
+  assert.match(ogr, /if \(paused \|\| !analyzer \|\| kalCerceve \|\| !analyzer\.running\) \{ olcumsuzAt\(\); return; \}/, "ölçümsüz sürede pencere atılmıyor");
+  assert.match(ogr, /function olcumsuzAt\(\) \{ kareOnceki = null; gaze\?\.flush\?\.\(\); analyzer\?\.hamAl\?\.\(\); \}/);
+  // sekme/odak olayında 1 sn içinde ikinci örnek gönderilmez (çift örnek)
+  assert.match(ogr, /const olayGonder = \(\) => \{ if \(analyzer && performance\.now\(\) - sonGonderim >= 1000\) sendMetrics\(\); \};/, "olayda çift örnek engellenmiyor");
+  assert.match(ogr, /sonGonderim = performance\.now\(\);/);
+  assert.doesNotMatch(ogr, /addEventListener\("blur", \(\) => \{ if \(analyzer\) sendMetrics\(\); \}\)/);
+  // kontrol noktası sekme gizliyken yapıldıysa sıra harcanmaz, sekme görünür olunca yeniden sorulur
+  assert.match(ogr, /if \(L\.some\(\(m\) => m\.gizli\)\) \{ olcumSira--; tekrar = true; \}/, "gizli sekmedeki kontrol noktası tekrarlanmıyor");
+  const olc = fs.readFileSync(new URL("../static/bakis_olcum.js", import.meta.url), "utf8");
+  assert.match(olc, /gizli: gizli \|\| document\.hidden/, "kontrol noktasında gizli sekme işaretlenmiyor");
+}
 console.log("sayfa_sira: tamam");

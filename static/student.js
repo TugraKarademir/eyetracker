@@ -139,10 +139,14 @@ function meDuygu(s = analyzer?.state) {
 }
 setInterval(() => { if (analyzer && !paused) meDuygu(); }, 500);
 
+// 09.12 (WTD2SE incelemesi): ölçüm gönderilmeyen sürede (bakış testi, duraklatma, model yükleniyor) biriken bakış noktaları, ham
+// pencere ve işlenen kare/sn tabanı atılır. Yoksa testten sonraki ilk örneğe 20 sn önceki noktalar, kare/sn'ye test süresi giriyordu.
+function olcumsuzAt() { kareOnceki = null; gaze?.flush?.(); analyzer?.hamAl?.(); }
+let sonGonderim = 0;
 async function sendMetrics() {
-  if (paused) kareOnceki = null;   // duraklatma süresi işlenen kare/sn'yi düşürmesin
   // Bakış testi açıkken ya da analizör çalışmıyorken (model yükleniyor) ölçüm yok: kurucunun varsayılanları (dikkat 70, enerji 85) gönderilmez
-  if (paused || !analyzer || kalCerceve || !analyzer.running) return;
+  if (paused || !analyzer || kalCerceve || !analyzer.running) { olcumsuzAt(); return; }
+  sonGonderim = performance.now();
   const s = analyzer.state;
   // Analizör yüzü görüp tabanını kurana dek (ilk 10 yüz karesi) dikkat/enerji kurucu varsayılanıdır (70/85): yüz olsa da olmasa da gönderilmez
   // (25.11: yavaş bilgisayarda yüz bulunmadan 70/85 gönderiliyordu). O karelerin ham ölçüsü de atılır.
@@ -254,8 +258,11 @@ function ekranKaydet() {
 }
 addEventListener("resize", ekranKaydet); document.addEventListener("fullscreenchange", ekranKaydet); ekranKaydet();
 // Pencere odağı (başka uygulamaya/pencereye geçiş; sekme görünür kalabilir): öğretmen panelinde "tarayıcı değişti" için hemen bildirilir
-addEventListener("blur", () => { if (analyzer) sendMetrics(); }); addEventListener("focus", () => { if (analyzer) sendMetrics(); });
-document.addEventListener("visibilitychange", () => { if (analyzer) { analyzer.state.tabHidden = document.hidden; if (document.hidden) { analyzer.att = 0; analyzer.state.attention = 0; } sendMetrics(); } });
+// Sekme/odak değişince hemen bir örnek gönderilir; ama son gönderimden 1 sn geçmediyse gönderilmez (09.12: 5 ms arayla çift örnek
+// çıkıyordu; değişiklik zaten 2 sn içinde düzenli gönderimde yer alır)
+const olayGonder = () => { if (analyzer && performance.now() - sonGonderim >= 1000) sendMetrics(); };
+addEventListener("blur", olayGonder); addEventListener("focus", olayGonder);
+document.addEventListener("visibilitychange", () => { if (analyzer) { analyzer.state.tabHidden = document.hidden; if (document.hidden) { analyzer.att = 0; analyzer.state.attention = 0; } olayGonder(); } });
 
 $("#pauseBtn").onclick = () => {
   paused = !paused;
@@ -475,15 +482,18 @@ setInterval(async () => {
   if (olcumSonraki == null) { olcumSonraki = now + Math.min(1, OLCUM_DK) * 60000; return; }   // ilk nokta kalibrasyondan 1 dk sonra (kayma erken düzelsin), sonra her OLCUM_DK dk
   if (now < olcumSonraki) return;
   olcumSuruyor = true;
+  let tekrar = false;
   try {
     const N = BO.O.NOKTA, q = N[olcumSira++ % N.length];
     const L = await BO.kontrol(gaze, [q], "ders_ici", () => "👀 Kısa bakış kontrolü: bu noktaya bakın");
+    // 09.12: nokta sürerken sekme gizlendiyse kare alınamaz: kayda "gizli" işaretiyle girer, sıra harcanmaz, sekme görünür olunca yeniden sorulur
+    if (L.some((m) => m.gizli)) { olcumSira--; tekrar = true; }
     // Kullanıcı kararı 25.11: ölçüm (düzeltmeden ÖNCE alındı) aynı zamanda kaymayı düzeltir: hedef − seçilen modelin düzeltmesiz ortalaması
     // Güvenlik ağı (gaze.js gzKontrolKarar; 27.11): seçilen model çok saptıysa ana modele dönülür; öğrenilmiş kayma bu noktada
     // hatayı büyüttüyse atılır. Karar ve nedeni ölçüm satırına yazılır (secimBirakildi / kaymaSifirlandi).
     for (const m of L) {
       const sec = m.secim;
-      if (!(sec?.ort && sec.n >= 5) || !gaze.secim) continue;
+      if (!(sec?.ort && sec.n >= 5) || !gaze.secim || m.gizli) continue;   // gizli sekmede yarım kalan nokta kaymayı öğretmez
       const k = gzKontrolKarar(m, gaze.kayma);
       if (k.birak) { m.secimBirakildi = { kod: gaze.secimBirak(k.neden), neden: k.neden }; continue; }
       if (k.kaymaSifirla) { m.kaymaSifirlandi = { onceki: gaze.kaymaBilgi(), neden: k.neden }; gaze.kaymaSifirla(); }
@@ -492,7 +502,7 @@ setInterval(async () => {
     }
     olcumGonder(L);
   } catch (e) { console.warn("ders içi kontrol", e); }
-  finally { olcumSuruyor = false; olcumSonraki = Date.now() + OLCUM_DK * 60000; }
+  finally { olcumSuruyor = false; olcumSonraki = tekrar ? Date.now() : Date.now() + OLCUM_DK * 60000; }
 }, 5000);
 // ================================================================ konum değişince bakış düzeltmesi (static/konum_duzelt.js)
 // Kullanıcı kararı 08.12.2026: sandalye/konum değişince dakikalık noktayı beklemeden önce 1 nokta; seçilen modelin düzeltmesiz hatası
