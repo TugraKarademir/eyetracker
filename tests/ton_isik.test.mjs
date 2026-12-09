@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const ctx = vm.createContext({ Math, Number, Object, Array, JSON });
 vm.runInContext(fs.readFileSync(new URL("../static/ton_isik.js", import.meta.url), "utf8"), ctx);
-const { medyan, isikIzle, noktaOzet, karsilastirma, tiklamaOzet, beyazKarsilastirma } = ctx.TonIsik;
+const { medyan, isikIzle, noktaOzet, karsilastirma, tiklamaOzet, beyazKarsilastirma, ikiyeBol } = ctx.TonIsik;
 const J = (x) => JSON.parse(JSON.stringify(x));
 
 assert.equal(medyan([3, 1, 2]), 2);
@@ -85,5 +85,16 @@ assert.equal(medyan([]), null);
     reL: { koyu: 80, once: 90, sonra: null, tonEtkisi: 10, duzeltmeEtkisi: null, n: [1, 1, 0] },
   });
   assert.deepEqual(J(beyazKarsilastirma([])), {});
+}
+// İkiye bölme: her düzeltme noktasının yakınında bir kontrol noktası olsun (09.12 testinde düzeltme solda, kontrol sağda kalmıştı)
+{
+  const U = [{ x: 40, y: 40 }, { x: 2000, y: 40 }, { x: 60, y: 900 }, { x: 1000, y: 500 }, { x: 2020, y: 900 },
+             { x: 100, y: 60 }, { x: 1960, y: 80 }, { x: 80, y: 860 }, { x: 1040, y: 540 }, { x: 1980, y: 860 }];
+  const { O, K } = ikiyeBol(U);
+  assert.equal(O.length, 5); assert.equal(K.length, 5);
+  for (const o of O) assert.ok(Math.min(...K.map((k) => Math.hypot(k.x - o.x, k.y - o.y))) < 100, "düzeltme noktasının yakınında kontrol yok");
+  const ort = (A) => A.reduce((t, q) => t + q.x, 0) / A.length;
+  assert.ok(Math.abs(ort(O) - ort(K)) < 100, "iki grup ekranın farklı yanlarında");
+  const t = ikiyeBol([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 500, y: 0 }]); assert.equal(t.O.length + t.K.length, 3);
 }
 console.log("ton_isik: tamam");

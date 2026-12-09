@@ -60,6 +60,23 @@
     return o;
   }
 
+  // Beyaz bölümün noktaları iki gruba (O: düzeltme, K: kontrol) en yakın çiftler hâlinde bölünür: her düzeltme noktasının
+  // yanında bir kontrol noktası olur, iki grup ekrana aynı yayılır (09.12 testinde sıra sırayla bölünce düzeltme solda, kontrol sağda kalmıştı).
+  // Çift sırası x+y'ye göre; çiftin hangi ucunun düzeltmeye gideceği dönüşümlü (taraf yanlılığı olmasın). Tek kalan düzeltmeye gider.
+  function ikiyeBol(U) {
+    const R = [...(U || [])].sort((a, b) => a.x + a.y - (b.x + b.y)), O = [], K = [];
+    let sira = 0;
+    while (R.length >= 2) {
+      const a = R.shift();
+      let j = 0, bd = Infinity;
+      R.forEach((q, i) => { const d = Math.hypot(q.x - a.x, q.y - a.y); if (d < bd) { bd = d; j = i; } });
+      const b = R.splice(j, 1)[0];
+      if (sira++ % 2 === 0) { O.push(a); K.push(b); } else { O.push(b); K.push(a); }
+    }
+    if (R.length) O.push(R[0]);
+    return { O, K };
+  }
+
   // Işık azalması: v = karenin parlaklığı (0-255), t = sn. Referans (ref) beyaz kalibrasyon turundaki parlaklıktır; yoksa dersin
   // ilk ILK_SN saniyesinin medyanı. Son PENCERE saniyenin medyanı referansın ORAN'ının ya da TABAN'ın altına düşüp en az SURE
   // saniye öyle kalırsa uyarı; sonra BEKLE saniye susar. Kısa karartılar (el, geçen biri) uyarı vermez.
@@ -84,5 +101,5 @@
     return { d, uyari, ref: d.ref, oran, deger: m };
   }
 
-  G.TonIsik = { medyan, noktaOzet, karsilastirma, tiklamaOzet, beyazKarsilastirma, isikIzle, VARS };
+  G.TonIsik = { medyan, noktaOzet, karsilastirma, tiklamaOzet, beyazKarsilastirma, ikiyeBol, isikIzle, VARS };
 })(typeof window !== "undefined" ? window : globalThis);

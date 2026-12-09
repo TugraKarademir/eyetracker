@@ -31,6 +31,7 @@ assert.equal((sayfa.match(/await tonaGec\([A-Z_]+, "[^"]+"/g) || []).length, 1, 
   const i1 = bt.indexOf('tiklamaTuru(O, "beyaz_once")'), i2 = bt.indexOf("ogret(b.win"), i3 = bt.indexOf('tiklamaTuru(K, "beyaz_kontrol")'), i4 = bt.indexOf('$("#saveBtn").onclick()');
   assert.ok(i1 > 0 && i1 < i2 && i2 < i3 && i3 < i4, "beyaz bölüm sırası yanlış (ölç → düzelt → kontrol → aktar)");
   assert.match(bt, /uzakNoktalar\(onceki, 10\)/, "beyaz noktaları kullanılmamış yerlerden seçilmiyor");
+  assert.match(bt, /TonIsik\.ikiyeBol\(U\)/, "beyaz noktaları yakın çiftlere bölünmüyor");
   assert.doesNotMatch(bt, /new GazeModel\(\); m\.fit/, "beyazda sıfırdan model kuruluyor");
   const tk = sayfa.slice(sayfa.indexOf('document.addEventListener("pointerdown"'), sayfa.indexOf("// ---- Göz/yüz profili"));
   assert.match(tk, /const ogrenir = !dogrula \|\| \(\(dogrula === "kontrol" \|\| dogrula === "beyaz_kontrol"\) && ADIM_OGRET\);/, "beyaz ölçüm tıklaması hemen öğretiliyor");

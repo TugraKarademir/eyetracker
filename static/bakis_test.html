@@ -1262,7 +1262,7 @@ function modelYenile() { if (F.length) { model = new GazeModel(); model.fit(F, Y
 async function beyazTur() {
   const onceki = [...clicks.map((c) => ({ x: c.x, y: c.y })), ...bakisNokta.map((q) => ({ x: q.x, y: q.y }))];
   const U = uzakNoktalar(onceki, 10);
-  let O = U.filter((_, i) => i % 2 === 0), K = U.filter((_, i) => i % 2 === 1), noktaKaynagi = "kullanılmamış yerler";
+  let { O, K } = TonIsik.ikiyeBol(U), noktaKaynagi = "kullanılmamış yerler";   // en yakın çiftler: her düzeltme noktasının yanında bir kontrol
   if (O.length < 5 || K.length < 5) { O = dogrulamaNoktalari(); K = kontrolNoktalari(); noktaKaynagi = "önceki nokta yerleri (boş yer kalmadı; model bu yerleri görmüş olabilir)"; }
   const dersOnce = SON_AKTARIM?.kod || "biz";
   await hazirKarti("⬜ Son bölüm: ders ekranı tonu", `Ekran ders sayfası gibi <b>beyaza dönecek</b>. Sonra ${O.length + K.length} sarı nokta çıkacak: <b>her birine bakın ve bir kez tıklayın</b>.`, "Başla");
