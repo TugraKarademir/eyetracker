@@ -1061,9 +1061,13 @@ function sekmeKurulum(el, G) {
   el.innerHTML = `<div class="card"><h3>Kurulum (zaman içinde)</h3>${k.length ? `<div class="tbl"><table>
       <tr><th>Zaman</th>${KUR_ALAN.map(([, t]) => `<th>${t}</th>`).join("")}</tr>
       ${k.map((r, i) => { const s = r.setup || {}, p = i ? k[i - 1].setup || {} : null;
-        return `<tr><td class="num">${G.rel(r.t)}</td>${KUR_ALAN.map(([a]) => `<td class="num${p && JSON.stringify(p[a]) !== JSON.stringify(s[a]) ? " degisti" : ""}">${bic(a, s[a], s)}</td>`).join("")}</tr>`; }).join("")}
+        // 09.12: kurulum satırında boş kalan işlenen kare/sn ve işçi gecikmesi, satırın geçerli olduğu aralıktaki ham ölçümlerin medyanı
+        const olc = (a) => { const v = a === "islemeFps" ? r.olcum?.islemeFps : a === "gecikmeMs" ? r.olcum?.isciGecikmeMs : null;
+          return s[a] == null && v != null ? `${esc(v)} <span class="muted small">(medyan, n=${r.olcum.n})</span>` : null; };
+        return `<tr><td class="num">${G.rel(r.t)}</td>${KUR_ALAN.map(([a]) => `<td class="num${p && JSON.stringify(p[a]) !== JSON.stringify(s[a]) ? " degisti" : ""}">${olc(a) ?? bic(a, s[a], s)}</td>`).join("")}</tr>`; }).join("")}
     </table></div>` : `<p>${YOK} <span class="muted small">— kurulum kaydı yok.</span></p>`}
-    <div class="note">Her satır bir değişiklik (aynı kurulum tekrar yazılmaz); değişen hücre vurgulu. İşlenen kare/sn ve işçi gecikmesi yalnız diğer ayarlar değiştiğinde kaydedilir. Uzaklık: MediaPipe yüz ölçüsünden tahmin.
+    <div class="note">Her satır bir değişiklik (aynı kurulum tekrar yazılmaz); değişen hücre vurgulu. İşlenen kare/sn ve işçi gecikmesi yalnız diğer ayarlar değiştiğinde kaydedilir; satır ilk gönderimde açıldığı için orada boştur.
+      "(medyan, n=…)" işaretli değerler, o satırın geçerli olduğu sürede ≈2 sn'de bir alınan ham ölçümlerin medyanıdır (yalnız sekme görünürken; gizli sekmede tarayıcı kare işlemez). Uzaklık: MediaPipe yüz ölçüsünden tahmin.
       İşlenen kare/sn: iki gönderim (~2 sn) arasında gerçekten işlenen kare sayısı / geçen süre, 5'in katına yuvarlı.
       İşleme yeri: yüz bulucu Web Worker'da (İşçi) mı ana iş parçacığında (Ana) mı; İşçi gecikmesi: işçi yolunda kare yakalama → sonuç
       ortalaması (10 ms'ye yuvarlı; ana yolda boş). Eski kayıtlarda bu iki alan yoktur ve oradaki değer "eski tanım"
@@ -1112,7 +1116,7 @@ function kameraIsikHtml(k) {
 }
 
 function sekmeCihaz(el, G) {
-  const o = G.o, c = o.cihaz, den = o.bakis_denemeleri || [], tam = o.cihaz_tam;
+  const o = G.o, c = o.cihaz, den = o.bakis_denemeleri || [], tam = o.cihaz_tam, ck = o.cihaz_kaynak || {};
   const dosyaOk = (ad) => /^[\w.-]+\.json$/.test(ad || "");
   const notlar = tam && tam.kaynak === "cihazTam" ? [tam.veri.bellek?.bellekNot, tam.veri.islemci?.cpuModelNeden].filter(Boolean) : [];
   el.innerHTML = `<div class="card"><h3>KVKK onayı</h3><p>${onayHtml(o.onay)}</p></div>
@@ -1126,7 +1130,7 @@ function sekmeCihaz(el, G) {
     <div class="card"><h3>Koyu – beyaz ekran karşılaştırması</h3>${koyuBeyazHtml(den)}</div>
     <div class="card"><h3>Kamera ve ışık (ders)</h3>${kameraIsikHtml(o.kamera_isik)}</div>
     <div class="card"><h3>Cihaz bilgisi</h3>${c || tam ? `<dl class="ozet ozet-gen">
-      ${CIHAZ_ETIKET.map(([a, t]) => satir(t, c && c[a] != null ? dAd(a, c[a]) : YOK)).join("")}</dl>
+      ${CIHAZ_ETIKET.map(([a, t]) => satir(t, c && c[a] != null ? dAd(a, c[a]) + (ck[a] ? ` <span class="muted small">(${esc(ck[a])})</span>` : "") : YOK)).join("")}</dl>
       ${tam ? `<div class="note">Kaynak: ${tam.kaynak === "cihazTam" ? "tam cihaz bilgisi (cihazTam)" : "eski kurulum alanları (cihaz2)"}.</div>` : ""}`
       : `<p>${YOK} <span class="muted small">— kurulum kaydı yok.</span></p>`}
       <div class="note">RAM tarayıcı tarafından en çok 8 GB'a yuvarlanır (≤8 GB); gerçek bellek bundan fazla olabilir. İşlemci modeli tarayıcıdan alınamaz; yalnız mantıksal çekirdek sayısı bilinir.

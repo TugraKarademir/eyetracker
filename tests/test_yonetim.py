@@ -522,3 +522,39 @@ class KameraYeriIzlemeTest(unittest.TestCase):
             d = yonetim.cihaz_detay(None, yonetim.bakis_cihaz(td, "a.json"))
         self.assertIsNone(d["kameraKonum"])
         self.assertIsNone(d["izlemeEnIyi"])
+
+
+class HamIslemeTest(unittest.TestCase):
+    """09.12: işlenen kare/sn ve işçi gecikmesi kurulum satırında boşsa dersin ham ölçümlerinin medyanı (sekme görünürken)."""
+
+    def _kur(self):
+        con = ac(":memory:")
+        ders_ekle(con, "D1", "Ders", "Konu", 100)
+        ogrenci_ekle(con, "D1", "s1", "Ali", None, 101, False)
+        kurulum_ekle(con, "D1", "s1", 102, {"kamera": "1920x1080", "fps": 30, "isci": True, "islemeFps": None, "gecikmeMs": None})
+        for t, fps, gec, gizli in ((104, 10, 60, 0), (106, 20, 80, 0), (108, 30, 100, 0), (110, 0, None, 1), (112, None, None, 0)):
+            ornek_ekle(con, "D1", "s1", t, satir(tab_hidden=gizli, ham={"islemeFps": fps, "isciGecikmeMs": gec}))
+        return con
+
+    def test_medyan_gorunur_ornekler(self):
+        o = yonetim.ham_isleme(self._kur(), "D1", "s1")
+        self.assertEqual(o, {"islemeFps": 20, "isciGecikmeMs": 80, "n": 3})
+
+    def test_ogrenci_cihaz_ve_kurulum_satiri(self):
+        o = yonetim.ogrenci(self._kur(), "D1", "s1")
+        self.assertEqual(o["cihaz"]["islemeFps"], 20)
+        self.assertIn("ham", o["cihaz_kaynak"]["islemeFps"])
+        k = o["kurulumlar"][0]
+        self.assertIsNone(k["setup"]["islemeFps"])            # kayıt olduğu gibi kalır
+        self.assertEqual(k["olcum"], {"islemeFps": 20, "isciGecikmeMs": 80, "n": 3})
+
+    def test_olcum_yoksa_none(self):
+        con = ac(":memory:")
+        ders_ekle(con, "D1", "Ders", "Konu", 100)
+        ogrenci_ekle(con, "D1", "s1", "Ali", None, 101, False)
+        self.assertIsNone(yonetim.ham_isleme(con, "D1", "s1"))
+
+    def test_cihazlar_listesi(self):
+        r = [x for x in yonetim.cihazlar(self._kur()) if x["sid"] == "s1"][0]
+        self.assertEqual(r["cihaz"]["islemeFps"], 20)
+        self.assertEqual(r["cihazDetay"]["isciGecikmeMs"], 80)

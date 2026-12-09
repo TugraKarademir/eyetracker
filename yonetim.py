@@ -376,13 +376,66 @@ def cihaz_detay(setup, bakis=None):
     return {a: out.get(a) for a in CIHAZ_DETAY_ALAN}
 
 
-def _ogr_cihaz(setup, bakis_satir, test_dir):
-    """(cihaz özeti, ayrıntı): özetteki ölçülen fps kurulumda yoksa son biten bakış testinden doldurulur."""
+def _medyan(v):
+    v = sorted(v)
+    n = len(v)
+    return None if not n else (v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2)
+
+
+def _ham_medyan(satirlar):
+    """satirlar: (tab_hidden, ham) çiftleri. Yalnız sekme görünürken alınan örnekler (gizli sekmede tarayıcı kare
+    işlemez, 0 gerçek cihaz hızı değildir). Değer yoksa None."""
+    f, g = [], []
+    for gizli, ham in satirlar:
+        if gizli:
+            continue
+        h = _j(ham, {}) if not isinstance(ham, dict) else ham
+        h = h if isinstance(h, dict) else {}
+        if _say(h.get("islemeFps")) is not None:
+            f.append(h["islemeFps"])
+        if _say(h.get("isciGecikmeMs")) is not None:
+            g.append(h["isciGecikmeMs"])
+    if not f and not g:
+        return None
+    yuv = lambda x: None if x is None else round(x, 1)
+    return {"islemeFps": yuv(_medyan(f)), "isciGecikmeMs": yuv(_medyan(g)), "n": len(f)}
+
+
+def _ham_satirlar(con, code, sid=None):
+    """sid → [(t, tab_hidden, ham)] (ham ölçüsü olan örnekler). Eski veritabanında ham sütunu yoksa boş."""
+    sql = "SELECT sid, t, tab_hidden, ham FROM samples WHERE lesson_code=? AND ham IS NOT NULL" + (" AND sid=?" if sid else "") + " ORDER BY t"
+    try:
+        rs = _sorgu(con, sql, *((code, sid) if sid else (code,)))
+    except sqlite3.OperationalError:
+        return {}
+    out = {}
+    for r in rs:
+        out.setdefault(r["sid"], []).append((r["t"], r["tab_hidden"], r["ham"]))
+    return out
+
+
+def ham_isleme(con, code, sid):
+    """09.12: dersin ham ölçümlerinden (≈2 sn'de bir) işlenen kare/sn ve işçi gecikmesi medyanı, sekme görünürken.
+    Kurulum satırı ilk gönderimde açıldığı için orada bu iki değer hep boştur; ölçümler ham alanında durur."""
+    return _ham_medyan([(g, h) for _, g, h in _ham_satirlar(con, code, sid).get(sid, [])])
+
+
+HAM_KAYNAK = "dersin ham ölçümleri, sekme görünürken medyan"
+
+
+def _ogr_cihaz(setup, bakis_satir, test_dir, ham=None):
+    """(cihaz özeti, ayrıntı): özetteki ölçülen fps kurulumda yoksa son biten bakış testinden; işlenen kare/sn ve işçi
+    gecikmesi kurulumda yoksa dersin ham ölçümlerinin medyanından (ham_isleme) doldurulur."""
     biten = [r for r in bakis_satir if r["durum"] == "bitti"]
     bc = bakis_cihaz(test_dir, biten[-1]["dosya"]) if biten and test_dir else None
     oz, det = cihaz_ozet(setup), cihaz_detay(setup, bc)
     if oz is not None and oz.get("kameraFpsOlculen") is None and det["kameraFpsOlculen"] is not None:
         oz = dict(oz, kameraFpsOlculen=det["kameraFpsOlculen"])
+    if ham:
+        if oz is not None and oz.get("islemeFps") is None and ham["islemeFps"] is not None:
+            oz = dict(oz, islemeFps=ham["islemeFps"])
+        if det["isciGecikmeMs"] is None and ham["isciGecikmeMs"] is not None:
+            det = dict(det, isciGecikmeMs=ham["isciGecikmeMs"])
     return oz, det
 
 
@@ -443,6 +496,7 @@ def cihazlar(con, test_dir=None):
     out = []
     for d in _sorgu(con, "SELECT code, name FROM lessons ORDER BY created DESC, rowid DESC"):
         kur = _son_kurulumlar(con, d["code"])
+        hs = _ham_satirlar(con, d["code"])
         bk = {}
         for r in _bakis_satirlari(con, d["code"]):
             bk.setdefault(r["sid"], []).append(r)
@@ -451,7 +505,8 @@ def cihazlar(con, test_dir=None):
                         "participant_code": s["participant_code"],
                         "cihaz": None, "cihazDetay": None, "bakis": _bakis_ozet(bk.get(s["sid"], [])),
                         "onay": _onay(s)})
-            out[-1]["cihaz"], out[-1]["cihazDetay"] = _ogr_cihaz(kur.get(s["sid"]), bk.get(s["sid"], []), test_dir)
+            out[-1]["cihaz"], out[-1]["cihazDetay"] = _ogr_cihaz(kur.get(s["sid"]), bk.get(s["sid"], []), test_dir,
+                                                                 _ham_medyan([(g, h) for _, g, h in hs.get(s["sid"], [])]))
     return out
 
 
@@ -491,6 +546,7 @@ def ders(con, code, test_dir=None):
                      "n_ornek": o["n_ornek"]})
     ogr = []
     kurs = _son_kurulumlar(con, code)
+    hs = _ham_satirlar(con, code)
     bks = {}
     for r in _bakis_satirlari(con, code):
         bks.setdefault(r["sid"], []).append(r)
@@ -505,7 +561,8 @@ def ders(con, code, test_dir=None):
                     "baskin_duygu": o["baskin_duygu"], "n_ornek": o["n_ornek"],
                     "kalite": kl, "onay": _onay(s), "bakis": _bakis_ozet(bks.get(s["sid"], [])),
                     "cihaz": None, "cihazDetay": None})
-        ogr[-1]["cihaz"], ogr[-1]["cihazDetay"] = _ogr_cihaz(kurs.get(s["sid"]), bks.get(s["sid"], []), test_dir)
+        ogr[-1]["cihaz"], ogr[-1]["cihazDetay"] = _ogr_cihaz(kurs.get(s["sid"]), bks.get(s["sid"], []), test_dir,
+                                                             _ham_medyan([(g, h) for _, g, h in hs.get(s["sid"], [])]))
     spans = [dict(s) for s in _sorgu(
         con, "SELECT * FROM material_spans WHERE lesson_code=? ORDER BY t_start", code)]
     return {"ders": d, "zaman": zaman, "spans": spans, "materyaller": mats,
@@ -614,22 +671,36 @@ def ogrenci(con, code, sid, test_dir=None):
     for mid in sorted({r["material_id"] for r in rs if r["material_id"] is not None}):
         isi[str(mid)] = _isi([r for r in rs if r["material_id"] == mid])
     son_kur = _son_kurulumlar(con, code).get(sid)
+    bsat = _bakis_satirlari(con, code, sid)
+    hsat = _ham_satirlar(con, code, sid).get(sid, [])
+    ham = _ham_medyan([(g, h) for _, g, h in hsat])
+    cih, _ = _ogr_cihaz(son_kur, bsat, test_dir, ham)
+    # hangi değerin kurulumdan değil başka kaynaktan geldiği (yönetim ekranında not olarak gösterilir)
+    kaynak = {}
+    if cih and cih.get("islemeFps") is not None and _d(son_kur).get("islemeFps") is None:
+        kaynak["islemeFps"] = f"{HAM_KAYNAK} (n={ham['n']})"
+    if cih and cih.get("kameraFpsOlculen") is not None and cihaz_ozet(son_kur).get("kameraFpsOlculen") is None:
+        kaynak["kameraFpsOlculen"] = "son biten bakış testi"
+    kur = _sorgu(con, "SELECT * FROM setups WHERE lesson_code=? AND sid=? ORDER BY rowid", code, sid)
+    kur_l = []
+    for i, r in enumerate(kur):   # her kurulum satırı için o satırın geçerli olduğu aralıktaki ölçümlerin medyanı
+        bit = kur[i + 1]["t"] if i + 1 < len(kur) else float("inf")
+        kur_l.append({"t": r["t"], "setup": _j(r["setup"]),
+                      "olcum": _ham_medyan([(g, h) for t, g, h in hsat if r["t"] <= t < bit])})
     return {
         "bilgi": dict(s[0]),
         "onay": _onay(s[0]),
         "bakis_denemeleri": [{"t": r["t"], "durum": r["durum"], "gl_acc": r["gl_acc"], "model": r["model"],
                               "dosya": r["dosya"], "koyu_beyaz": koyu_beyaz(test_dir, r["dosya"])}
-                             for r in _bakis_satirlari(con, code, sid)],
+                             for r in bsat],
         "kamera_isik": kamera_isik(test_dir, code, sid),
-        "cihaz": cihaz_ozet(son_kur),
+        "cihaz": cih, "cihaz_kaynak": kaynak,
         "cihaz_tam": cihaz_tam(son_kur),
         "kalite": _kalite_ozet(rs, _son_hata(con, code, sid)),
         "ornekler": [[r["t"], r["attention"], r["energy"], r["emotion"],
                       r["material_id"]] for r in rs],
         "bakis": bakis,
-        "kurulumlar": [{"t": r["t"], "setup": _j(r["setup"])} for r in _sorgu(
-            con, "SELECT * FROM setups WHERE lesson_code=? AND sid=? ORDER BY rowid",
-            code, sid)],
+        "kurulumlar": kur_l,
         "kalibrasyonlar": [{"t": r["t"], "at": r["at"], "report": _j(r["report"])}
                            for r in _sorgu(
             con, "SELECT * FROM calibrations WHERE lesson_code=? AND sid=?"
