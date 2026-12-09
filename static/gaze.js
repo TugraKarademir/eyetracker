@@ -209,6 +209,45 @@ function gzKure(lm, w, h) {
   const v = [...R, ...L, ex, ey, olcek];
   return v.every(Number.isFinite) ? v : null;
 }
+// Tam kare çevirisi (08.12, yüzü izleyen kırpma): kırpma penceresi kayınca konuma bağlı öznitelikler (göz merkezi, ölçek,
+// baş konumu) sıçramasın diye yüz noktaları tam kamera karesine çevrilir. kirp = { x0, y0, cw, ch, vw, vh } (kaynak pikseli);
+// noktalar modele giden karede 0-1 (çıkış ow×oh küçültülmüş olsa da oran aynı). z, x ile aynı ölçekte (genişlik oranı).
+function gzTamKareLm(lm, kirp) {
+  if (!kirp || !lm) return lm;
+  const { x0, y0, cw, ch, vw, vh } = kirp;
+  return lm.map((q) => ({ x: (x0 + q.x * cw) / vw, y: (y0 + q.y * ch) / vh, z: q.z * cw / vw }));
+}
+// MediaPipe yüz geometrisi perspektif kamerayı dikey 63° görüşlü ve asal noktası görüntünün ortasında varsayar. Kırpılmış
+// karede (inceleme C2, I1): odak uzaklığı pencereyle birlikte kat (vh/ch) kısalır, bu yüzden MediaPipe yalnız derinliği (tz)
+// kat kadar yakın verir; tx/ty pencere merkezine göredir (ölçek gerekmez, kayma eklenir). Açıyı yüzden kameraya giden kendi
+// varsaydığı ışına göreli doğru verir (relYaw/relPitch); mutlak yaw/pitch gerçek (tam kare) ışından yeniden kurulur.
+// p3: gzPose3'ün ham (ölçeklenmemiş) çıktısı. Kırpma yoksa p3 aynen döner.
+const GZ_MP_DIKEY_FOV = 63;
+function gzPose3Tam(p3, kirp) {
+  if (!p3 || !kirp) return p3;
+  const { x0, y0, cw, ch, vw, vh } = kirp, rad = Math.PI / 180;
+  const F = (vh / 2) / Math.tan(GZ_MP_DIKEY_FOV / 2 * rad);   // tam kare odak uzaklığı, kaynak pikseli
+  const kat = vh / ch, tz = p3.tz * kat, derin = -tz;
+  const dx = x0 + cw / 2 - vw / 2, dy = y0 + ch / 2 - vh / 2;
+  if (!Number.isFinite(derin) || !(F > 0) || !(kat > 0)) return p3;
+  const tx = p3.tx + derin * dx / F, ty = p3.ty - derin * dy / F;   // görüntüde y aşağı, MediaPipe'ta yukarı
+  const dist = Math.hypot(tx, ty, tz), c = [-tx / dist, -ty / dist, -tz / dist];
+  const o = { ...p3, tx, ty, tz, dist };
+  if (Number.isFinite(p3.relYaw) && Number.isFinite(p3.relPitch)) {
+    o.yaw = p3.relYaw + Math.atan2(c[0], c[2]) / rad;
+    o.pitch = p3.relPitch + Math.asin(Math.max(-1, Math.min(1, c[1]))) / rad;
+  }
+  return o;
+}
+// Kayıtlı kalibrasyon bu kamerayla kullanılabilir mi: null = evet; değilse neden (metin)
+function gzKameraUyar(report, etiket, cam) {
+  if (!report) return "eski sürüm (kamera bilgisi yok)";
+  if (report.kamera !== cam) return `${report.kamera || "eski sürüm (kamera bilgisi yok)"} ile yapılmış, şimdiki kamera ${cam}`;
+  if (report.kameraEtiket && etiket && report.kameraEtiket !== etiket) return `başka kamerayla yapılmış (${report.kameraEtiket}), şimdiki kamera ${etiket}`;
+  // 08.12 öncesi yakınlaştırmalı kalibrasyon: konuma bağlı öznitelikler o zaman kırpma penceresindeydi, artık tam karede
+  if (report.zoom > 1.01 && !report.tamKare) return "yakınlaştırmayla eski öznitelik biçiminde yapılmış";
+  return null;
+}
 class GazeModel {
   fit(F, Y, lam = 10) {
     this.F = F; this.Y = Y;
@@ -387,22 +426,46 @@ class GazeTracker {
     finally { m.bmp.close(); }
   }
 
-  // Modele verilecek kare: zoom 1 ise video; değilse zoomC (tam karede 0-1 merkez) çevresinden kırpılmış tuval
+  // Modele verilecek kare: kırpma gerekmezse video; değilse yüz çevresinden kırpılmış tuval (zoomC başlangıç merkezi)
+  // Yüksek çözünürlükte (08.12): kaynak 1280 pikselden genişse pencere en çok kaynağın yerel pikselini verecek kadar dar
+  // (4K'da 3×, 1080p'de 1,5×; z en çok yakınlaştırma), boyu yüze göre (Kirpma); en çok 1280×720'lik çıkışa çizilir. izleAcik iken pencere yüzü izler (kirpDondur
+  // iken, ör. kalibrasyon noktalarında, son yerinde kalır); 2 sn yüz yoksa tüm kare küçültülerek verilir.
+  // Pencere her yeniden konumlandığında onKirpKay(pencere, neden) çağrılır ("yuz" | "kay" | "boy" | "tam").
+  // Kaynak hazırlama süresi (inceleme I4: 4K'da kırpma çizimi gizli maliyetti): diag.kaynakMs / kaynakN, islemeMs'den ayrı
+  _kaynakOlc(ms) { if (this.diag) { this.diag.kaynakMs = (this.diag.kaynakMs || 0) + ms; this.diag.kaynakN = (this.diag.kaynakN || 0) + 1; } }
   _kaynak() {
-    const v = this.video, z = this.zoom || 1;
-    if (z <= 1.01) { this.kirp = null; return v; }
-    const vw = v.videoWidth, vh = v.videoHeight, cw = Math.round(vw / z), ch = Math.round(vh / z), c = this.zoomC || [0.5, 0.5];
-    const x0 = Math.round(Math.min(vw - cw, Math.max(0, c[0] * vw - cw / 2))), y0 = Math.round(Math.min(vh - ch, Math.max(0, c[1] * vh - ch / 2)));
-    if (!this._kirpCv) { this._kirpCv = document.createElement("canvas"); this._kirpCtx = this._kirpCv.getContext("2d", { willReadFrequently: true }); }
+    const v = this.video, vw = v.videoWidth, vh = v.videoHeight;
+    const K = typeof Kirpma !== "undefined" ? Kirpma : null;
+    const z = Math.max(this.zoom || 1, vw > 1280 ? Math.min(3, vw / 1280) : 1);
+    if (z <= 1.01 && vw <= 1280) { this.kirp = null; return v; }
+    let P;
+    if (K && this.izleAcik !== false) {
+      if (this.kirpDondur && this._kirpP) P = this._kirpP;
+      else {
+        if (!this._kirpD && this.zoomC) this._kirpD = { merkez: this.zoomC.slice(), bas: null, hedef: null, t0: null, sonYuzT: null, tam: false, ilk: true };
+        const yuz = this.latest && this.face?.box ? this.face.box : null;
+        const r = K.izle(this._kirpD, yuz, performance.now() / 1000, { vw, vh, zoom: z });
+        this._kirpD = r.d; P = r.pencere;
+        if (r.kaydi && P && this.onKirpKay) { try { this.onKirpKay(P, r.neden); } catch {} }
+      }
+    } else if (K) P = K.pencere(vw, vh, z, this.zoomC || [0.5, 0.5]);
+    else {   // kirpma.js yüklenmediyse bugünkü sabit pencere
+      const cw = Math.round(vw / z), ch = Math.round(vh / z), c = this.zoomC || [0.5, 0.5];
+      P = { x0: Math.round(Math.min(vw - cw, Math.max(0, c[0] * vw - cw / 2))), y0: Math.round(Math.min(vh - ch, Math.max(0, c[1] * vh - ch / 2))), cw, ch, ow: cw, oh: ch };
+    }
+    if (!P) { this.kirp = null; return v; }
+    this._kirpP = P;
+    if (!this._kirpCv) { this._kirpCv = document.createElement("canvas"); this._kirpCtx = this._kirpCv.getContext("2d"); }   // bu tuvalden getImageData yapılmaz (kesitler kendi küçük tuvaline çizer); GPU tuvali 4K çizimde hızlı
     const cv = this._kirpCv;
-    if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
-    this._kirpCtx.drawImage(v, x0, y0, cw, ch, 0, 0, cw, ch);
-    this.kirp = { x0, y0, cw, ch, vw, vh };
+    if (cv.width !== P.ow || cv.height !== P.oh) { cv.width = P.ow; cv.height = P.oh; }
+    this._kirpCtx.drawImage(v, P.x0, P.y0, P.cw, P.ch, 0, 0, P.ow, P.oh);
+    this.kirp = { x0: P.x0, y0: P.y0, cw: P.cw, ch: P.ch, vw, vh };
     return cv;
   }
   setZoom(z, merkez) {
     this.zoom = Math.max(1, Math.min(3, +z || 1));
     if (merkez) this.zoomC = merkez;
+    this._kirpD = null; this._kirpP = null;   // izleme yeni ayarla baştan başlar
   }
 
   // Her kamera karesinde: özellik vektörü (webgaze Tracker.run)
@@ -424,7 +487,8 @@ class GazeTracker {
           if (this.diag.isciZamanAsimi >= 3) { this._anaYolaGec("işçi yanıt vermedi (3 kez 2 sn)"); setTimeout(next, 200); return; }
         } else { this.diag.atlanan++; next(); return; }
       }
-      const t = performance.now() / 1000, src = this._kaynak(), t0 = performance.now();
+      const t = performance.now() / 1000, tk = performance.now(), src = this._kaynak(), t0 = performance.now();
+      this._kaynakOlc(t0 - tk);
       const u = this._ucus = { id: (this._kareNo = (this._kareNo || 0) + 1), t, t0, kirp: this.kirp, zoom: this.zoom, rec: this.rec, vm: this._vmAl() };
       const birak = (e) => { if (this._ucus === u) this._ucus = null; this.diag.hata++; this.diag.sonHata = String(e?.message || e).slice(0, 160); };
       createImageBitmap(src).then((bmp) => {
@@ -439,7 +503,8 @@ class GazeTracker {
     let res;
     // Dijital yakınlaştırma (gazelab'deki gibi kamera ayarı adımında seçilir): yüz küçük görünüyorsa karenin yüz çevresindeki
     // bölümü kırpılıp modele o verilir. Kırpma merkezi ayar adımında sabitlenir (kare kare kaymaz; öznitelikler tutarlı kalır).
-    const src = this._kaynak(), t0 = performance.now();
+    const tk = performance.now(), src = this._kaynak(), t0 = performance.now();
+    this._kaynakOlc(t0 - tk);
     try { res = this.mesh.detectForVideo(src, performance.now()); }
     catch (e) { if (this.diag) { this.diag.hata++; this.diag.sonHata = String(e?.message || e).slice(0, 160); } next(); return; }
     if (this.diag) { this.diag.islemeMs = (this.diag.islemeMs || 0) + (performance.now() - t0); this.diag.islemeN = (this.diag.islemeN || 0) + 1; }
@@ -500,15 +565,24 @@ class GazeTracker {
       // kişisel kapalı-göz değeri yalnız profilde gözler gerçekten kapandıysa (nötrden en az 0,3 yüksek) kullanılır
       const kp = this.report?.yuz, kapaliK = kp?.kapali?.kirpma != null && kp.kapali.kirpma - (kp.notr?.kirpma ?? 0) >= 0.3 ? kp.kapali.kirpma : this.yuzKapali;
       const blink = eyes ? (kapaliK != null ? eyes.blink > kapaliK - 0.08 : eyes.blink > GZ.BLINK_BS + GZ.BLINK_DOWN * Math.min(1, eyes.down / 0.5)) : (ro + lo) / 2 < GZ.BLINK;
-      const pose3 = gzPose3(res.facialTransformationMatrixes?.[0]?.data);
-      // Kırpılmış karede yüz zoom kat büyük görünür; MediaPipe uzaklığı zoom kat yakın sanır → gerçek ölçeğe geri çevrilir
-      if (pose3 && zoom > 1.01) for (const k of ["dist", "tx", "ty", "tz"]) pose3[k] *= zoom;
+      const pose3MP = gzPose3(res.facialTransformationMatrixes?.[0]?.data);
+      // pose3K: kayıttaki eski anlam (p3; kırpma katıyla dist/tx/ty/tz çarpılmış, yön ham) — eski kayıtlarla karşılaştırma için
+      // aynen tutulur. Doğru tam kare poz (pose3) aşağıda gzPose3Tam ile ham değerden kurulur.
+      const kat = kirp ? kirp.vh / kirp.ch : zoom;
+      const pose3K = pose3MP ? { ...pose3MP } : null;
+      if (pose3K && kat > 1.01) for (const k of ["dist", "tx", "ty", "tz"]) pose3K[k] *= kat;
       const bsAll = bs ? Object.fromEntries(bs.map((c) => [c.categoryName, c.score])) : null;
-      // yuz2d: GazeLab baş pozu sınırları için burun ucu (1) ve dış göz köşeleri arası (33-263) uzaklık, video pikseli
-      const yuz2d = { nx: p[1][0], ny: p[1][1], size: Math.hypot(p[263][0] - p[33][0], p[263][1] - p[33][1]) };
+      // yuz2d: GazeLab baş pozu sınırları için burun ucu (1) ve dış göz köşeleri arası (33-263) uzaklık, modele giden karenin pikseli
+      const yuz2dK = { nx: p[1][0], ny: p[1][1], size: Math.hypot(p[263][0] - p[33][0], p[263][1] - p[33][1]) };
+      // Tam kare (08.12, yüzü izleyen kırpma): konuma bağlı değerler kırpma penceresinden bağımsız olsun diye tam kamera karesinde.
+      // Modeller, konum düzeltmesi ve GazeLab sınırları bunları kullanır; eski anlamlar (…K) kayıt için tutulur.
+      const lmT = gzTamKareLm(lm, kirp), TW = kirp ? kirp.vw : w, TH = kirp ? kirp.vh : h;
+      const pose3 = kirp ? gzPose3Tam(pose3MP, kirp) : pose3K;
+      const yuz2d = kirp ? { nx: lmT[1].x * TW, ny: lmT[1].y * TH, size: Math.hypot((lmT[263].x - lmT[33].x) * TW, (lmT[263].y - lmT[33].y) * TH) } : yuz2dK;
       this.latest = { t, ep, vm, raw, blink, open: (ro + lo) / 2, eyes, pose3, bs: bsAll, yuz2d, irisMm: { sag: gzIrisMm(p, GZ.EYE_R), sol: gzIrisMm(p, GZ.EYE_L) },
                       // kare kaydı için ham yüz noktaları (MediaPipe 478, işlenen karede normalize) ve o karenin boyutu + kırpması
                       lm, lmK: kirp ? [w, h, kirp.x0, kirp.y0, kirp.cw, kirp.ch, kirp.vw, kirp.vh] : [w, h] };
+      if (kirp) { this.latest.pose3K = pose3K; this.latest.yuz2dK = yuz2dK; }
       // İşçi hesapladıysa (işçi yolu) onunki; yoksa ana iş parçacığında (ana yol)
       if (qIsci !== undefined) this.latest.q = qIsci;
       else { try { this.latest.q = this._kalite(src, p, w, h); } catch { this.latest.q = null; } }
@@ -516,11 +590,23 @@ class GazeTracker {
       let wgp = null;
       if (typeof wgYama === "function") { try { wgp = wgYama(this.kareKaynak, p); } catch { wgp = null; } }
       this.latest.wgp = wgp;
-      try { this.latest.kure = gzKure(lm, w, h); } catch { this.latest.kure = null; }
+      try { this.latest.kure = gzKure(lmT, TW, TH); } catch { this.latest.kure = null; }
+      if (kirp) { try { this.latest.kureK = gzKure(lm, w, h); } catch { this.latest.kureK = null; } }
       // Göz kesiti (aynı karenin pikselinden): seçilen model istiyorsa (reL, karma; takip sırasında, kırpışmada değil) ya da
       // kare kaydı istiyorsa (reKayit: ders sayfası varsayılanı, her yüzlü kare; ~0,5 ms/kare)
       if (((this.secim?.re && this.tracking && !blink) || this.reKayit) && typeof reOznitelik === "function") {
         try { this.latest.re = reOznitelik(this.kareKaynak, p, bsAll); } catch { this.latest.re = null; } }
+      // Büyük göz kesiti (eğitim; 08.12): sayfa reBIste() ile istediğinde, kaynağın yerel pikselinden (video + tam kare noktaları).
+      // İşçi yolunda video karesi işlenen kareyle aynı an olmayabilir (bir kare kayabilir): kesitin alındığı anki video karesinin
+      // medya zamanı reBmt olarak yazılır (inceleme I5); analizde vm.mt ile farkı ölçülüp kayık kareler ayıklanabilir.
+      if (this.reBIste && typeof reBuyukKesit === "function") {
+        let iste = false; try { iste = !!this.reBIste(); } catch {}
+        if (iste) {
+          const mt = this._meta?.mediaTime;
+          this.latest.reBmt = Number.isFinite(mt) ? Math.round(mt * 1000) / 1000 : null;
+          try { this.latest.reB = reBuyukKesit(this.video, lmT.map((q) => [q.x * TW, q.y * TH])); } catch { this.latest.reB = null; }
+        }
+      }
       // İsteğe bağlı kanca (bakış testi: yakın göz). Aynı karenin landmark pikselleriyle çağrılır.
       if (this.onLandmarks) { try { this.latest.yakin = this.onLandmarks(p, lm); } catch (e) { this.latest.yakinHata = String(e?.message || e); } }
       // Yüz konumu (normalize 0-1): el kaldırma algılayıcısı başa göre karar verir
@@ -700,7 +786,18 @@ class GazeTracker {
   _key() { const c = this._curGeom(); return `dn_gaze_v2_${c.sw}x${c.sh}@${c.dpr}`; }
   // Kayıtlı kalibrasyon kime ait: sahip = { ders, sid } (sayfa ayarlar). Lab'da aynı bilgisayarı farklı kişiler kullanır (25.11 sorunu:
   // önceki kişinin modeli yeni derste yükleniyordu). sahip ayarlıysa yalnız aynı ders + aynı öğrencinin kaydı yüklenir.
-  save(secim = null) { store.set(this._key(), { geom: this.geom, model: this.model.toJSON(), wgModel: this.wgModel ? this.wgModel.toJSON() : null, report: this.report, secim, sahip: this.sahip || null }); }
+  // Kamera kimliği (08.12): kalibrasyon raporuna kamera adı ve modu, tam kare öznitelik biçimi işareti; ders sayfası kamerayı
+  // aynı modda açabilsin diye son mod ayrıca dn_kamera_mod'a yazılır.
+  _kameraEtiket() { try { return this.video?.srcObject?.getVideoTracks?.()[0]?.label || null; } catch { return null; } }
+  _kameraMod() {
+    let st = {}; try { st = this.video?.srcObject?.getVideoTracks?.()[0]?.getSettings?.() || {}; } catch {}
+    return { w: st.width || this.video?.videoWidth || null, h: st.height || this.video?.videoHeight || null, fps: Number.isFinite(st.frameRate) ? Math.round(st.frameRate) : null };
+  }
+  save(secim = null) {
+    if (this.report) Object.assign(this.report, { kameraEtiket: this._kameraEtiket(), kameraMod: this._kameraMod(), tamKare: 1 });
+    store.set(this._key(), { geom: this.geom, model: this.model.toJSON(), wgModel: this.wgModel ? this.wgModel.toJSON() : null, report: this.report, secim, sahip: this.sahip || null });
+    try { localStorage.setItem("dn_kamera_mod", JSON.stringify({ etiket: this._kameraEtiket(), ...this._kameraMod(), ders: this.sahip?.ders ?? null })); } catch {}   // ders: mod yalnız aynı derste kullanılır
+  }
   restore() {
     const d = store.get(this._key());
     if (!d || !d.model) return false;
@@ -709,9 +806,10 @@ class GazeTracker {
       return false;
     }
     // Kalibrasyon başka kamera çözünürlüğünde yapıldıysa (ör. eski 640x480) kullanılmaz: göz öznitelikleri farklı gürültüde
-    const cam = `${this.video.videoWidth}x${this.video.videoHeight}`;
-    if (!d.report || d.report.kamera !== cam) {
-      this._klog(`kayıtlı kalibrasyon kullanılmadı: ${d.report?.kamera || "eski sürüm (kamera bilgisi yok)"} ile yapılmış, şimdiki kamera ${cam} → yeniden kalibre edin`);
+    // Kamera adı da bakılır (kamera değişebilir; 08.12) ve yakınlaştırmalı eski biçim kalibrasyon kullanılmaz
+    const cam = `${this.video.videoWidth}x${this.video.videoHeight}`, neden = gzKameraUyar(d.report, this._kameraEtiket(), cam);
+    if (neden) {
+      this._klog(`kayıtlı kalibrasyon kullanılmadı: ${neden} → yeniden kalibre edin`);
       return false;
     }
     this._klog(`kayıtlı kalibrasyon yüklendi: isabet %${d.report.hit3}, hata ${d.report.acc} px, kamera ${cam}${d.report.hit3 < GZ.MIN_HIT ? " → KABA MOD" : ""}`);

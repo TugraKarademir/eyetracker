@@ -4,11 +4,15 @@ let CODE = null, KEY = null, es = null, lastState = null;
 const params = new URLSearchParams(location.search);
 const saved = store.get("dn_teacher") || {};
 
+// Liste bu tarayıcıda saklanır (dn_teacher). ✕ yalnız listeden kaldırır: ders ve verisi sunucuda kalır (yönetim ekranından açılır).
 function showRecent() {
   const items = Object.entries(saved).sort((a, b) => b[1].t - a[1].t).slice(0, 4);
-  if (!items.length) return;
+  if (!items.length) { $("#recent").innerHTML = ""; return; }
   $("#recent").innerHTML = "Son dersleriniz: " + items.map(([c, v]) =>
-    `<a href="/teacher.html?code=${c}">${esc(v.name)} (${c})</a> · <a href="/report.html?code=${c}">rapor</a>`).join("<br>");
+    `<a href="/teacher.html?code=${c}">${esc(v.name)} (${c})</a> · <a href="/report.html?code=${c}">rapor</a> · <a href="#" data-kaldir="${c}" title="Listeden kaldır (ders silinmez)">✕</a>`).join("<br>");
+  $("#recent").querySelectorAll("[data-kaldir]").forEach((a) => (a.onclick = (e) => {
+    e.preventDefault(); delete saved[a.dataset.kaldir]; store.set("dn_teacher", saved); showRecent();
+  }));
 }
 
 $("#createForm").onsubmit = async (e) => {

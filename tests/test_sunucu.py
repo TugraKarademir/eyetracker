@@ -571,6 +571,11 @@ class SunucuYonetim(unittest.TestCase):
         self.addCleanup(shutil.rmtree, gecici, True)
         with open(os.path.join(gecici, "o.json"), "w", encoding="utf-8") as f:
             json.dump({"log": [{"msg": "AKTARIM", "aktarim": {"kod": "reL", "ad": "RE"}}]}, f)
+        # 09.12: ders olay günlüğü ve kontrol noktaları pakete girer; ders kareleri (yüzlerce MB) girmez
+        for klasor, ad in (("ders_olay", "D1_s1.jsonl"), ("ders_olcum", "D1_s1.jsonl"), ("ders_kare", "D1_s1.jsonl")):
+            os.makedirs(os.path.join(gecici, klasor))
+            with open(os.path.join(gecici, klasor, ad), "w", encoding="utf-8") as f:
+                f.write('{"olaylar": []}\n')
         with unittest.mock.patch.multiple(server, TEST_DIR=gecici, GL_DB=os.path.join(gecici, "gazelab.db")):
             server.gl_kaydet({"session": {"id": "abcdef12", "status": "completed"},
                               "tablolar": {"yontem": [{"Kod": "karmaH", "Yöntem": "karma", "GL doğruluk px": 48}]}}, "o.json")
@@ -584,7 +589,9 @@ class SunucuYonetim(unittest.TestCase):
             self.assertEqual((st, h["Content-Type"]), (200, "application/zip"))
             import zipfile
             with zipfile.ZipFile(io.BytesIO(b)) as z:
-                self.assertTrue({"dersler.db", "gazelab.db", "bakis_testi/o.json", "BENIOKU.txt"} <= set(z.namelist()))
+                self.assertTrue({"dersler.db", "gazelab.db", "bakis_testi/o.json", "BENIOKU.txt",
+                                 "ders_olay/D1_s1.jsonl", "ders_olcum/D1_s1.jsonl"} <= set(z.namelist()))
+                self.assertFalse([n for n in z.namelist() if n.startswith("ders_kare/")])
                 with tempfile.TemporaryDirectory() as td:
                     z.extract("dersler.db", td)
                     c = sqlite3.connect(os.path.join(td, "dersler.db"))

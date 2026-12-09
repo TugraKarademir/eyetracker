@@ -3,7 +3,8 @@
 //  izle: baş pozu (yaw/pitch °, dist cm) son düzeltme anındaki referansa göre eşiği SURE_MS boyunca kesintisiz aşarsa tetikler
 //  olcekUydur: 5 noktadan her eksende hedef = a·tahmin + b (en küçük kareler); a sınırlı, yetersiz veride null
 (function (G) {
-  const ESIK = { DIST: 8, YAW: 10, PITCH: 8, SURE_MS: 3000, ARA_MS: 20000, BES_PX: 150, A_MIN: 0.6, A_MAX: 1.6, MIN_NOKTA: 4, MIN_KARE: 5 };
+  // 09.12 kullanıcı kararı: SURE_MS 3 sn → 10 sn, ARA_MS 20 sn → 3 dk (XQNFSM: 5,5 dk'da 6 istek; geniş ekranda köşeye bakarken baş dönüyor)
+  const ESIK = { DIST: 8, YAW: 10, PITCH: 8, SURE_MS: 10000, ARA_MS: 180000, BES_PX: 150, A_MIN: 0.6, A_MAX: 1.6, MIN_NOKTA: 4, MIN_KARE: 5 };
   const r1 = (v) => Math.round(v * 10) / 10;
   const sayi = (v) => Number.isFinite(v);
   const fark = (ref, poz) => ({ dist: sayi(poz.dist) && sayi(ref.dist) ? r1(poz.dist - ref.dist) : null,
@@ -44,5 +45,12 @@
     if (!ex || !ey) return null;
     return { ax: ex[0], bx: ex[1], ay: ey[0], by: ey[1], n: P.length };
   }
-  G.KonumDuzelt = { ESIK, izle, olcekUydur };
+  // 09.12: ölçek makul mü? Ekranın iki kenarında (0 ve W / 0 ve H) bakışı ekranın yarısından fazla kaydırıyorsa makul değil
+  // (kişi noktalara bakmamış ya da model bozulmuş; XQNFSM'de 4748 px kaydıran ölçek uygulanmıştı). Makul değilse uygulanmaz.
+  function makul(o, W, H) {
+    if (!o || !(W > 0) || !(H > 0) || ![o.ax, o.bx, o.ay, o.by].every(sayi)) return false;
+    const kay = (a, b, x) => Math.abs(a * x + b - x);
+    return Math.max(kay(o.ax, o.bx, 0), kay(o.ax, o.bx, W)) <= W / 2 && Math.max(kay(o.ay, o.by, 0), kay(o.ay, o.by, H)) <= H / 2;
+  }
+  G.KonumDuzelt = { ESIK, izle, olcekUydur, makul };
 })(typeof window !== "undefined" ? window : globalThis);

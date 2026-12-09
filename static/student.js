@@ -41,14 +41,52 @@ const ONAY_SURUM = "2026-11-25";   // katılım formundaki bilgilendirme metnini
 $("#agree").onchange = (e) => ($("#joinBtn").disabled = !e.target.checked);
 $("#joinBtn").disabled = !$("#agree").checked;   // tarayıcı geri gelince kutuyu işaretli bırakmış olabilir
 
+// Kamera modu (08.12): açılışta istenen/gelen mod kayda; çözünürlük ya da kare hızı belirgin düşükse öğrenciye uyarı
+// Işık azalması uyarısı (09.12, kullanıcı kararı): görüntü parlaklığı (kalite q[0]) referansın %80'inin altına 10 sn'den uzun
+// inerse öğrenciye uyarı (2 dakikada en çok bir). Referans: bu ders + öğrencinin beyaz kalibrasyon turundaki parlaklık (ders ekranıyla
+// aynı ton); yoksa dersin ilk 20 sn'si. Kalibrasyon çerçevesi açıkken ve ders duraklatılmışken bakılmaz. Olay günlüğüne "isikUyari".
+let ISIK_D = null, ISIK_REF = undefined;
+function isikKontrol(l) {
+  if (!window.TonIsik || !l || l.yok) return;
+  let kayit = null; try { kayit = localStorage.getItem(`dn_isik_ref_${CODE}_${SID}`); } catch {}
+  if (kayit !== ISIK_REF) {   // ilk kare ya da yeni (beyaz turlu) kalibrasyon: izleme yeni referansla baştan
+    ISIK_REF = kayit; let ref = null; try { ref = JSON.parse(kayit || "null")?.ref ?? null; } catch {}
+    ISIK_D = null; ISIK_D = { ...TonIsik.isikIzle(null, null, performance.now() / 1000, { ref }).d };
+  }
+  const r = TonIsik.isikIzle(ISIK_D, l.q?.[0], performance.now() / 1000);
+  ISIK_D = r.d;
+  if (r.uyari) {
+    window.OlayGunlugu?.ekle("isikUyari", { deger: Math.round(r.deger), ref: Math.round(r.ref), oran: Math.round(r.oran * 100) / 100, refKaynak: ISIK_REF ? "beyaz_tur" : "ders_basi" });
+    toast("💡 Yüzünüz karardı: odanın ışığı azalmış olabilir. Işığı açın ya da yüzünüzü aydınlatın; bakış takibi karanlıkta bozulur.", 8000);
+  }
+}
+let KAMERA_ACILIS = null;
+function kameraModBildir() {
+  const k = KAMERA_ACILIS; if (!k) return;
+  const f = (m) => (m ? `${m.w ?? m.width}x${m.h ?? m.height}@${Math.round(m.fps ?? m.frameRate ?? 0) || "?"}` : null);
+  window.OlayGunlugu?.ekle("kameraMod", { modSirasi: k.modSirasi ?? null, istenen: f(k.istenen), gelen: f(k.gelen), fark: k.karsi.fark, uyari: k.karsi.uyari, hata: k.karsi.hata || null,
+    enCok: k.cap?.width?.max ? `${k.cap.width.max}x${k.cap.height?.max}` : null });
+  if (k.karsi.uyari) toast(`Kamera istenen modda açılmadı: ${f(k.gelen)} (${f(k.istenen)} istendi). Kamerayı bilgisayarın USB 3 (mavi) girişine takmayı deneyin.`);
+}
 $("#camBtn").onclick = async () => {
   $("#cErr").textContent = "";
   $("#camBtn").disabled = true;
   try {
     // Bakış takibi için yüksek çözünürlük: 640x480'de iris birkaç piksel kalıyor, göz hareketi gürültüde kayboluyordu.
     // "ideal" olduğu için kamera desteklemezse en yakın çözünürlükle açılır.
-    stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" }, audio: false });
-    { const st = stream.getVideoTracks()[0]?.getSettings?.() || {}; console.log(`[KAMERA] açıldı: ${st.width}x${st.height} @ ${Math.round(st.frameRate || 0)} fps (istenen 1280x720)`, st); }
+    // 08.12: çözünürlük sabit değil — kamera desteklediği en yüksek modda açılır (kamera_mod.js); son kalibrasyon başka bir
+    // moddaysa (dn_kamera_mod, aynı kamera) o mod, yoksa kalibrasyon geçersiz kalırdı. Masaüstünde seçilen çözünürlük geçerli.
+    // 09.12 (kullanıcı kararı): her yeni derste sıradaki mod (en yüksek / 1080p / 720p) denenir, karşılaştırma verisi birikir;
+    // aynı derste sayfa yenilenince aynı mod ve o dersteki kalibrasyonun modu (dn_kamera_mod) korunur.
+    if (window.KameraMod) {
+      let ds = { sira: null, yeni: true }; try { ds = KameraMod.dersSirasi(localStorage, CODE, 3); } catch {}
+      const tercih = ds.yeni ? null : KameraMod.dersTercih(localStorage, CODE);   // yalnız bu dersin kalibrasyon modu
+      KAMERA_ACILIS = await KameraMod.ac({ tercih, sira: ds.sira });
+      KAMERA_ACILIS.modSirasi = ds.sira;
+      stream = KAMERA_ACILIS.stream;
+    } else stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" }, audio: false });
+    { const st = stream.getVideoTracks()[0]?.getSettings?.() || {}, ist = KAMERA_ACILIS?.istenen;
+      console.log(`[KAMERA] açıldı: ${st.width}x${st.height} @ ${Math.round(st.frameRate || 0)} fps (istenen ${ist ? `${ist.w}x${ist.h}@${ist.fps ?? "?"}` : "1280x720"})`, st); }
   } catch (err) {
     $("#cErr").textContent = "Kameraya erişilemedi: " + (err.name === "NotAllowedError" ? "izin reddedildi." : err.message) +
       (location.protocol !== "https:" && location.hostname !== "localhost" && location.hostname !== "127.0.0.1" ? " (Kamera yalnızca https veya localhost üzerinde çalışır.)" : "");
@@ -57,6 +95,9 @@ $("#camBtn").onclick = async () => {
   show("classView");
   $("#video").srcObject = stream;
   window.OlayGunlugu?.baslat({ yazilim: DERS_YAZILIM, track: stream.getVideoTracks()[0] });
+  // 09.12: sürücü önceki oturumun elle pozlama/renk ayarını yeni açılışa taşıyor; kamera her açılışta otomatiğe döndürülür
+  if (window.KameraMod) KameraMod.coz(stream.getVideoTracks()[0]).then((c) => window.OlayGunlugu?.ekle("kameraKilit", { cozulen: c, neden: "acilis" }), () => {});
+  kameraModBildir();
   connect();
   startGaze();
   try {
@@ -287,12 +328,14 @@ function dersKareBagla() {
     if (paused || kalCerceve || (bitiyor && !gaze.olcumHedef)) return;
     if (l.bs && !DERS_KARE.bsAd) DERS_KARE.bsAd = Object.keys(l.bs);
     const o = gaze._off?.();
-    const r = KareKayit.satir(l, DERS_KARE.bsAd, { off: o ? [Math.round(o.x), Math.round(o.y)] : null,
+    const kp = window.KameraMod ? KameraMod.ptzOku(stream?.getVideoTracks?.()[0]) : null;   // kameranın pan/tilt/zoom'u (09.12)
+    const r = KareKayit.satir(kp ? { ...l, kptz: kp } : l, DERS_KARE.bsAd, { off: o ? [Math.round(o.x), Math.round(o.y)] : null,
       g: tah ? [Math.round(tah.p[0]), Math.round(tah.p[1])] : null, gs: tah ? (tah.s ? 1 : 0) : null,
       // kontrol noktası sürerken: [hedef x, hedef y (pencere px), sıra, tür (ders_ici/ders_sonu), aşama (yerlesme/toplama)]; yoksa null
       h: gaze.olcumHedef ? [gaze.olcumHedef.x, gaze.olcumHedef.y, gaze.olcumHedef.sira, gaze.olcumHedef.tur, gaze.olcumHedef.asama] : null }, { re: DERS_KARE.tam, lm: DERS_KARE.tam });
     if (DERS_KARE.kareler.length >= DERS_KARE.EN_COK) { DERS_KARE.kareler.shift(); DERS_KARE.tasma++; }   // gönderim sürerken tampon ayrı dizidir
     DERS_KARE.kareler.push(r); DERS_KALITE?.ekle(r);
+    isikKontrol(l);
   };
 }
 // Tek gönderim turu: önce olaylar (ayrı istek: kare partisi sorun çıkarsa olaylar takılmasın), sonra kareler PARTI'lik istekler hâlinde.
@@ -340,7 +383,10 @@ function dersVeriGonder() {
     try {
       while (K.length) {
         DERS_KARE.ucusta = K;
-        const P = K.slice(0, DERS_KARE.PARTI);
+        // Parti bayta göre de sınırlı (08.12, büyük göz kesiti reB ~26 KB/satır): tahmini ~6 MB'ı geçmesin (sunucu sınırı 8 MB)
+        let n = 0, tah = 0;
+        while (n < K.length && n < DERS_KARE.PARTI) { tah += 24000 + (K[n].reB ? 26000 : 0); if (tah > 6e6 && n > 0) break; n++; }
+        const P = K.slice(0, n);
         await api("/api/ders-veri", { code: CODE, sid: SID, baslik, kareler: P });
         K = K.slice(P.length); DERS_KARE.gonderilen += P.length;
       }
@@ -462,11 +508,38 @@ setInterval(() => {
   konumD = r.d;
   if (r.tetik) konumDuzelt(r.tetik);
 }, 1000);
+// Kamera ayar kilidi (08.12): yüz bulunup bakış hazır olduktan 5 sn sonra odak/pozlama/beyaz dengesi o anki değerlerinde
+// kilitlenir (bakış testindeki değerler taşınmaz: ışık değişmiş olabilir). Bakış testi çerçevesi açılınca çözülür, kapanınca
+// aynı kuralla yeniden kilitlenir. Kontrol noktaları ve konum düzeltmesi kilidi açmaz. 09.12: yalnız ?kilit=1 ile çalışır.
+const KILIT_ACIK = KameraMod.kilitIstendi(location.search);   // 09.12: varsayılan kapalı (kamera otomatikte); ?kilit=1 eski davranış
+let kilitD = { durum: "acik", sureT: null };
+setInterval(async () => {
+  if (!KILIT_ACIK || !window.KameraMod || !stream) return;
+  const tr = stream.getVideoTracks?.()[0]; if (!tr) return;
+  if (kalCerceve) {
+    if (kilitD.durum === "kilitli") { kilitD = { durum: "aciliyor", sureT: null }; const c = await KameraMod.coz(tr); window.OlayGunlugu?.ekle("kameraKilit", { cozulen: c, neden: "kalibrasyon" }); }
+    kilitD = { durum: "acik", sureT: null }; return;
+  }
+  if (kilitD.durum !== "acik") return;
+  if (!bakisHazir() || !gaze?.latest) { kilitD.sureT = null; return; }
+  const t = Date.now();
+  if (!kilitD.sureT) { kilitD.sureT = t; return; }
+  if (t - kilitD.sureT < 5000) return;
+  kilitD.durum = "kiliyor";
+  const r = await KameraMod.kilitle(tr);
+  kilitD.durum = "kilitli";
+  window.OlayGunlugu?.ekle("kameraKilit", r);
+}, 1000);
 async function konumDuzelt(tetik) {
   const KD = window.KonumDuzelt, OG = window.OlayGunlugu;
   olcumSuruyor = true;
   try {
     OG?.ekle("konum", { fark: tetik.fark, ref: tetik.ref, poz: tetik.poz });
+    // 09.12 kullanıcı kararı: öğrenci "Başla"ya basınca başlar; 10 sn içinde basmazsa atlanır, hiçbir değişiklik uygulanmaz
+    // (yanıt vermeyen öğrencide noktalar ölçülüp bakışı ekran dışına kaydıran ölçek uygulanıyordu)
+    const basla = await BO.sonKart(`📐 <b>Konumunuz değişti.</b><br>Bakış takibini yeniden ayarlamak için <b>Başla</b>'ya basın;
+      ekranda sarı nokta çıkacak, küçülene kadar bakın. <span style="opacity:.75">(10 sn içinde basılmazsa atlanır)</span>`, 10000);
+    if (basla !== true) { OG?.ekle("konumAtlandi", { neden: basla || "atla", fark: tetik.fark }); return; }
     gaze.kaymaSifirla(); gaze.olcekSifirla();
     const L1 = await BO.kontrol(gaze, [[0.5, 0.5]], "konum_1", () => "📐 Konumunuz değişti: bu noktaya bakın");
     const m = L1[0];
@@ -483,9 +556,16 @@ async function konumDuzelt(tetik) {
     if (gaze.secim && m?.secim?.dogruluk > KD.ESIK.BES_PX) {
       L5 = await BO.kontrol(gaze, BO.O.SON, "konum_5", (i, n) => `📐 Konum düzeltmesi ${i + 1}/${n}: noktaya bakın`);
       o = KD.olcekUydur(L5.filter((x) => x.secim?.ort).map((x) => ({ hedef: x.hedef, ort: x.secim.ort, n: x.secim.n })));
-      if (o) { gaze.kaymaSifirla(); gaze.olcekAyarla(o); }
+      // 09.12: ölçek makul değilse uygulanmaz (bakışı ekranın yarısından fazla kaydırıyor); kayma da sıfırlanır, yeniden kalibrasyon önerilir
+      const uyar = o && !KD.makul(o, innerWidth, innerHeight);
+      if (uyar) {
+        gaze.kaymaSifirla();
+        toast("👁️ Bakış tahmini çok kaymış; düzeltme uygulanmadı. Soldaki “Bakışı kalibre et” ile yeniden kalibre etmeniz iyi olur.", 8000);
+      } else if (o) { gaze.kaymaSifirla(); gaze.olcekAyarla(o); }
       const son = L5[L5.length - 1];
-      if (son) { son.olcek = o; son.olcekNeden = o ? null : "yetersiz nokta (en az 4 nokta, her biri en az 5 kare)"; son.kaymaSonra = gaze.kaymaBilgi(); }
+      if (son) { son.olcek = uyar ? null : o; son.olcekNeden = uyar ? "makul değil (bakışı ekranın yarısından fazla kaydırıyor)" : o ? null : "yetersiz nokta (en az 4 nokta, her biri en az 5 kare)";
+        if (uyar) son.olcekReddedilen = o; son.kaymaSonra = gaze.kaymaBilgi(); }
+      if (uyar) o = { reddedildi: o };
     }
     olcumGonder([...L1, ...(L5 || [])]);
     OG?.ekle("konumSonuc", { once: m?.secim?.dogruluk ?? null, bes: !!L5, olcek: o, kayma: gaze.kaymaBilgi() });
@@ -557,6 +637,16 @@ function gazeStatus(s) {
 async function startGaze() {
   gaze = new GazeTracker($("#video"), { getRegions: gazeRegions, onStatus: gazeStatus });
   gaze.sahip = { ders: CODE, sid: SID };   // kayıtlı kalibrasyon yalnız bu ders + bu öğrenciye aitse yüklenir
+  // 08.12: kırpma penceresinin her yeniden konumlanması kayda; büyük göz kesiti (reB) etiketli anlarda (kontrol noktası, konum
+  // düzeltmesi) her kare, yoksa saniyede 1 kare
+  gaze.onKirpKay = (p, neden) => window.OlayGunlugu?.ekle("kirpKay", { neden, x0: p.x0, y0: p.y0, cw: p.cw, ch: p.ch });
+  let sonReB = 0;
+  gaze.reBIste = () => {
+    if (!DERS_KARE.acik || !DERS_KARE.tam) return false;
+    const t = performance.now();
+    if (olcumSuruyor || t - sonReB >= 1000) { sonReB = t; return true; }
+    return false;
+  };
   if (NOKTA) {
     gaze.setShowDot(true); gaze.dot.classList.add("test-nokta"); gaze.dot.style.transform = "translate(-100px, -100px)";   // kalibrasyondan önce ekran dışında
     const k = $("#gazeDotChk"); k.checked = true; k.closest("label")?.classList.remove("gelismis");
@@ -593,7 +683,11 @@ function bakisTestiAc() {
   if (kalCerceve || !gaze?.ready) return;
   gaze.pause(true); analyzer?.stop(); handDet.setEnabled(false); hse.setEnabled(false); govdeDet?.setEnabled(false);
   const f = kalCerceve = document.createElement("iframe");
-  f.src = `/bakis_test.html?gomulu=1&ders=${encodeURIComponent(CODE || "")}&sid=${encodeURIComponent(SID || "")}`; f.allow = "camera; fullscreen; autoplay"; f.allowFullscreen = true; f.title = "Bakış kalibrasyonu";
+  // kmod: gömülü test aynı kamerayı bu sayfanın modunda açsın (farklı mod isterse kamera yeniden yapılandırılır, ders akışı bozulur)
+  const st = stream?.getVideoTracks?.()[0]?.getSettings?.() || {}, kmod = st.width ? `&kmod=${st.width}x${st.height}@${Math.round(st.frameRate || 0)}` : "";
+  // 09.12: beyaz tur ders sayfasının gerçek arka planıyla yapılır (açık/koyu tema)
+  const ton = getComputedStyle(document.body).backgroundColor || "";
+  f.src = `/bakis_test.html?gomulu=1&ders=${encodeURIComponent(CODE || "")}&sid=${encodeURIComponent(SID || "")}${kmod}${ton ? `&ton=${encodeURIComponent(ton)}` : ""}`; f.allow = "camera; fullscreen; autoplay"; f.allowFullscreen = true; f.title = "Bakış kalibrasyonu";
   Object.assign(f.style, { position: "fixed", inset: "0", width: "100vw", height: "100vh", border: "0", zIndex: "9999", background: "#0f141b" });
   document.body.append(f);
 }

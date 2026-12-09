@@ -59,6 +59,26 @@ function reyKesit(R, k, dx, dy, out, ofs) {
     out[j] = (al(fx + 0.25 * sx, fy + 0.25 * sy) + al(fx + 0.75 * sx, fy + 0.25 * sy) + al(fx + 0.25 * sx, fy + 0.75 * sy) + al(fx + 0.75 * sx, fy + 0.75 * sy)) / 4;
   }
 }
+// Büyük göz kesiti (eğitim verisi, 08.12): model kesitiyle aynı kutu kuralı, w×h gri 0-255 (sol göz, sonra sağ).
+// src ve p aynı piksel uzayında olmalı (gaze.js yerel çözünürlük için videoyu ve tam kare noktalarını verir). Okunamazsa null.
+function reBuyukKesit(src, p, w = 80, h = 40) {
+  if (!src || !p || p.length < 478) return null;
+  const ks = [reyKutu(p, REY.SOL), reyKutu(p, REY.SAG)];
+  if (ks.some((k) => !k)) return null;
+  const R = reyOku(src, ks);
+  if (!R) return null;
+  const out = new Uint8Array(2 * w * h), g = R.g, W = R.w, H = R.h;
+  const al = (fx, fy) => {
+    fx = Math.min(Math.max(fx, 0), W - 1.001); fy = Math.min(Math.max(fy, 0), H - 1.001);
+    const ix = fx | 0, iy = fy | 0, ax = fx - ix, ay = fy - iy, o = iy * W + ix;
+    return (g[o] * (1 - ax) + g[o + 1] * ax) * (1 - ay) + (g[o + W] * (1 - ax) + g[o + W + 1] * ax) * ay;
+  };
+  ks.forEach((k, e) => {
+    const sx = k.w / w, sy = k.h / h, ox = k.x - R.x0 - 0.5, oy = k.y - R.y0 - 0.5;
+    for (let r = 0, j = e * w * h; r < h; r++) for (let c = 0; c < w; c++, j++) out[j] = Math.round(255 * al(ox + (c + 0.5) * sx, oy + (r + 0.5) * sy));
+  });
+  return out;
+}
 // Nokta + katsayı kısmı (ilk 52 değer). Katsayı yoksa null (sahte 0 yazılmaz).
 function reyBas(p, bs) {
   if (!p || p.length < 478 || !bs) return null;

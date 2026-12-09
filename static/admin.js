@@ -1020,6 +1020,43 @@ const CIHAZ_ETIKET = [["tarayici", "Tarayıcı"], ["tarayiciSurum", "Tarayıcı 
   ["bellekGB", "RAM (tarayıcı bildirimi, GB)"], ["gpu", "GPU"], ["gpuVendor", "GPU üreticisi"], ["kamera", "Kamera"], ["kameraCozunurluk", "Kamera çözünürlüğü"],
   ["kameraFpsAyar", "Kamera fps (ayar)"], ["kameraFpsOlculen", "Kamera fps (ölçülen)"], ["islemeFps", "İşlenen fps (ölçülen)"], ["delegate", "MediaPipe delegate"], ["isci", "Yüz bulucu işçide"]];
 const dAd = (a, v) => (a === "isci" ? (v ? "evet" : "hayır") : esc(v));
+// 09.12: koyu-beyaz karşılaştırması (bakış testi kaydındaki beyazTur). Aynı 5 kontrol noktasında medyan hata px; küçük daha iyi.
+const KB_AD = { koyu9: "Koyu ekranda 9 noktayla kurulan", beyaz9: "Beyaz ekranda 9 noktayla kurulan" };
+function koyuBeyazHtml(den) {
+  const S = den.map((r, i) => [i + 1, r.koyu_beyaz]).filter(([, k]) => k);
+  if (!S.length) return `<p>${YOK} <span class="muted small">— bu öğrencinin bakış testinde koyu-beyaz turu yok (09.12'den önceki denemelerde yoktur).</span></p>`;
+  const px = (v) => (v == null ? YOK : `${Math.round(v)} px`);
+  return S.map(([no, k]) => {
+    if (k.hata) return `<p>Deneme ${no}: tamamlanamadı — ${esc(k.hata)}</p>`;
+    const C = k.karsilastirma || {}, sira = [...["koyu9", "beyaz9", k.dersModeli].filter((x) => x && C[x]), ...Object.keys(C).filter((x) => !["koyu9", "beyaz9", k.dersModeli].includes(x)).sort()];
+    return `<p class="small">Deneme ${no} · ekran tonları: koyu ${esc(k.ton?.koyu ?? "?")}, beyaz ${esc(k.ton?.ders ?? "?")} ·
+      yüz parlaklığı: koyu ${k.parlaklik?.koyu ?? YOK}, beyaz ${k.parlaklik?.ders ?? YOK} ·
+      model karesi: koyu9 ${k.model?.koyu9 ?? YOK}, beyaz9 ${k.model?.beyaz9 ?? YOK}</p>
+      <div class="tbl"><table><tr><th>Model</th><th>Koyu ekranda</th><th>Beyaz ekranda</th><th>Fark (beyaz − koyu)</th><th>Nokta</th></tr>
+      ${sira.map((m) => { const c = C[m]; return `<tr><td>${esc(KB_AD[m] || m)}${m === k.dersModeli ? " <span class=\"muted small\">(derste kullanılan)</span>" : ""}</td>
+        <td class="num">${px(c.koyu)}</td><td class="num">${px(c.beyaz)}</td><td class="num">${c.fark == null ? YOK : `${c.fark > 0 ? "+" : ""}${Math.round(c.fark)} px`}</td>
+        <td class="num">${(c.n || []).join(" / ")}</td></tr>`; }).join("")}</table></div>`;
+  }).join("") + `<div class="note">Aynı 5 kontrol noktasında, yalnız bakılarak ölçülen medyan hata (küçük daha iyi). "Koyu/beyaz 9 noktayla kurulan" modeller aynı türde ve yalnız o tondaki 9 bakış noktasıyla kurulur; eşit karşılaştırma bunlardır. Ayrıntılı noktalar kayıt dosyasında.</div>`;
+}
+// 09.12: ders olay günlüğünden kamera ve ışık (ders_olay/<DERS>_<sid>.jsonl)
+function kameraIsikHtml(k) {
+  if (!k) return `<p>${YOK} <span class="muted small">— bu öğrencinin ders olay günlüğü yok.</span></p>`;
+  const kam = k.kamera, kay = Object.entries(k.kirpKay || {});
+  const kilitAd = (r) => r.cozulen ? `otomatiğe döndü (${esc((r.cozulen || []).join(", ") || "yok")})${r.neden ? ` · ${esc(r.neden)}` : ""}`
+    : `kilitlendi (${esc((r.kilitli || []).join(", ") || "yok")})${r.deger ? ` · ${esc(JSON.stringify(r.deger))}` : ""}`;
+  const yz = k.yuzsuzYuzde || [];
+  return `<dl class="ozet ozet-gen">
+      ${satir("Kamera açılışları", k.acilislar.length ? k.acilislar.map((a) => `${esc(a.gelen ?? "?")}${a.istenen && a.istenen !== a.gelen ? ` (istenen ${esc(a.istenen)})` : ""}${a.modSirasi != null ? ` · sıra ${a.modSirasi}` : ""}${a.enCok ? ` · en çok ${esc(a.enCok)}` : ""}`).join("<br>") : YOK)}
+      ${satir("Son açılışta kamera ayarı", kam ? `${kam.width ?? "?"}×${kam.height ?? "?"} @ ${kam.frameRate ?? "?"} · pozlama ${esc(kam.exposureMode ?? "?")}${kam.exposureTime != null ? ` (${kam.exposureTime})` : ""} · beyaz dengesi ${esc(kam.whiteBalanceMode ?? "?")}${kam.colorTemperature != null ? ` (${kam.colorTemperature} K)` : ""}` : YOK)}
+      ${satir("Pan / tilt / zoom", kam?.ptz ? esc(Object.entries(kam.ptz).map(([a, v]) => `${a} ${v}`).join(", ")) : `${YOK} <span class="muted small">kamera bildirmedi</span>`)}
+      ${satir("Kamera kilidi", k.kilit.length ? k.kilit.map(kilitAd).join("<br>") : YOK)}
+      ${satir("Işık uyarısı", k.isikUyari.length ? `${k.isikUyari.length} kez · ${k.isikUyari.map((u) => `${u.deger ?? "?"} / ref ${u.ref ?? "?"}`).join(", ")}` : "0")}
+      ${satir("Kırpma kayması", kay.length ? kay.map(([n, v]) => `${esc(n)} ${v}`).join(", ") : "0")}
+      ${satir("Yüz bulunamayan kare (dakikalık)", yz.length ? `${yz.map((v) => `%${Math.round(v)}`).join(", ")}` : YOK)}
+      ${satir("Konum düzeltmesi", `${k.konumSonuc.length ? `${k.konumSonuc.length} kez · önceki hata ${k.konumSonuc.map((r) => r.once == null ? "?" : `${r.once} px`).join(", ")}` : "0"}${k.konumAtlandi ? ` · ${k.konumAtlandi} kez atlandı (öğrenci başlatmadı)` : ""}${k.konumSonuc.some((r) => r.olcek?.reddedildi) ? ` · ${k.konumSonuc.filter((r) => r.olcek?.reddedildi).length} ölçek makul olmadığı için uygulanmadı` : ""}`)}
+    </dl><div class="note">Ders sayfasının olay günlüğünden. Işık uyarısı: yüz parlaklığı referansın altına düştü (referans beyaz turdan ya da dersin ilk 20 sn'sinden). Kırpma kayması nedenleri: yuz (yüz bulundu), kay (pencere kaydı), boy (boyut değişti), tam (tam kareye döndü).</div>`;
+}
+
 function sekmeCihaz(el, G) {
   const o = G.o, c = o.cihaz, den = o.bakis_denemeleri || [], tam = o.cihaz_tam;
   const dosyaOk = (ad) => /^[\w.-]+\.json$/.test(ad || "");
@@ -1032,6 +1069,8 @@ function sekmeCihaz(el, G) {
         <td>${r.model ? esc(r.model) : YOK}</td>
         <td>${dosyaOk(r.dosya) ? `<a href="#" data-dosya="${esc(r.dosya)}">${esc(r.dosya)}</a>` : esc(r.dosya || "")}</td></tr>`).join("")}
     </table></div>` : `<p>${YOK} <span class="muted small">— bakış testi başlamadı.</span></p>`}</div>
+    <div class="card"><h3>Koyu – beyaz ekran karşılaştırması</h3>${koyuBeyazHtml(den)}</div>
+    <div class="card"><h3>Kamera ve ışık (ders)</h3>${kameraIsikHtml(o.kamera_isik)}</div>
     <div class="card"><h3>Cihaz bilgisi</h3>${c || tam ? `<dl class="ozet ozet-gen">
       ${CIHAZ_ETIKET.map(([a, t]) => satir(t, c && c[a] != null ? dAd(a, c[a]) : YOK)).join("")}</dl>
       ${tam ? `<div class="note">Kaynak: ${tam.kaynak === "cihazTam" ? "tam cihaz bilgisi (cihazTam)" : "eski kurulum alanları (cihaz2)"}.</div>` : ""}`

@@ -56,3 +56,16 @@ assert.equal(kalan.kareler.length, 150); assert.equal(kalan.kareler[0].ep, 150);
 const o2 = await Y.gonder(150, async () => ({ status: 200 }));
 assert.equal(o2.gonderilen, 150); assert.equal(S.depo.size, 0);
 console.log("ders_yedek: tamam");
+// I2 (inceleme): büyük göz kesitli (reB) kareler bayta göre bölünür; 413 gelirse reB atılıp yeniden denenir (kare atılmaz)
+{
+  const kb = Array.from({ length: 150 }, (_, i) => ({ kt: i, reB: [1] }));
+  const P2 = Y.parcalar({ code: "C", sid: "s", t: 1, baslik: {}, kareler: kb, beden: [], olaylar: [] }, 150);
+  assert.ok(P2.filter((p) => p.tur === "kareler").length > 1, "reB'li 150 kare tek partiye sığmaz");
+  assert.equal(P2.reduce((n, p) => n + p.n, 0), 150);
+  const govdeler = [];
+  const o3 = await Y.gondurParca({ tur: "kareler", n: 2, govde: { kareler: [{ kt: 1, reB: [1] }, { kt: 2 }] } }, async (u, opt) => {
+    const g = JSON.parse(opt.body); govdeler.push(g); return { status: g.kareler.some((k) => k.reB) ? 413 : 200 };
+  });
+  assert.equal(o3.durum, 200); assert.equal(o3.reBAtilan, 1); assert.equal(govdeler.length, 2);
+}
+console.log("ders_yedek (bayt): tamam");

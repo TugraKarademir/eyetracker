@@ -5,8 +5,13 @@
 //  pf = kameranın gösterilen kare sayacı (ardışık farkı > 1 → arada kare düştü), q = görüntü kalitesi
 //  [yüz parlaklık, kontrast, sol-sağ farkı, netlik, aşırı %, az %, göz şeridi parlaklık, göz şeridi aşırı %],
 //  b = kırpma, ac = göz açıklığı, raw = ham vektör, p3 = [yaw,pitch,roll,dist,tx,ty,tz], bs = blendshape (bsAd sırası),
-//  ir = iris mm [sağ, sol], y2 = [burun x, y, göz köşesi arası] video px, wg = WebGazer göz yaması, ku = göz küresi açıları,
-//  re = göz kesiti (yalnız hesaplandıysa), yok = 1 → bu karede yüz bulunamadı (öznitelik yok),
+//  ir = iris mm [sağ, sol], y2 = [burun x, y, göz köşesi arası] modele giden karenin pikseli (kırpma varsa kırpmanın),
+//  wg = WebGazer göz yaması, ku = göz küresi [4 açı, göz x, göz y, ölçek] (modele giden karede),
+//  p3T / y2T / kuT = aynı değerlerin tam kamera karesindeki karşılığı (yalnız kırpma varken; 08.12.2026, yüzü izleyen kırpma:
+//  bakış modelleri ve konum düzeltmesi bu tam kare değerlerini kullanır),
+//  re = göz kesiti (yalnız hesaplandıysa), reB = büyük göz kesiti (2 × 80×40 gri 0-255, eğitim için; yalnız istendiği karelerde; reBmt = alındığı video karesinin medya zamanı),
+//  kptz = kameranın bildirdiği { pan, tilt, zoom, ff } (yalnız bildirilenler; kamera hiçbirini bildirmiyorsa alan yok),
+//  yok = 1 → bu karede yüz bulunamadı (öznitelik yok),
 //  lm = MediaPipe yüz noktaları düz dizi [x0,y0,z0, x1,y1,z1, ...] (478 nokta; x,y modele giden karede 0-1, z MediaPipe göreli derinlik),
 //  lmK = o karenin boyutu [w, h] ya da kırpma/yakınlaştırma varsa [w, h, x0, y0, cw, ch, vw, vh] (tam video karesine çevirmek için:
 //  X = (x0 + x·cw) / vw); ortak modelde sonradan yeni öznitelik hesaplanabilsin diye (kullanıcı kararı 02.12.2026)
@@ -18,15 +23,22 @@
   // secenek.re: göz kesiti eklensin mi (büyük: kare başına ~1600 sayı)
   function satir(l, bsAd, ek = {}, secenek = {}) {
     const r = { ...ek, kt: yuv(l.t, 4), ep: l.ep ?? null, ct: l.vm?.ct ?? null, pf: l.vm?.pf ?? null, q: dizi(l.q, 1) };
+    if (l.kptz) r.kptz = { ...l.kptz };   // kameranın bildirdiği pan/tilt/zoom/ff (09.12); bildirmeyen kamerada alan yok
     if (l.yok) { r.yok = 1; return r; }
-    const p3 = l.pose3;
+    // Kırpma varken latest.pose3/yuz2d/kure tam karede; eski anlam (modele giden kare) pose3K/yuz2dK/kureK'da.
+    // Eski alanlar eski anlamıyla yazılır, tam kare değerleri p3T/y2T/kuT olarak eklenir (yalnız kırpma varken).
+    const p3v = (p) => (p ? P3.map((k) => yuv(p[k], 3)) : null), y2v = (y) => (y ? [yuv(y.nx, 1), yuv(y.ny, 1), yuv(y.size, 1)] : null);
+    const kirpli = !!(l.pose3K || l.yuz2dK || l.kureK);
     Object.assign(r, { b: l.blink ? 1 : 0, ac: yuv(l.open, 4), raw: dizi(l.raw, 5),
-      p3: p3 ? P3.map((k) => yuv(p3[k], 3)) : null,
+      p3: p3v(kirpli ? l.pose3K : l.pose3),
       bs: l.bs && bsAd ? bsAd.map((k) => yuv(l.bs[k], 4)) : null,
       ir: l.irisMm ? [dizi(l.irisMm.sag, 3), dizi(l.irisMm.sol, 3)] : null,
-      y2: l.yuz2d ? [yuv(l.yuz2d.nx, 1), yuv(l.yuz2d.ny, 1), yuv(l.yuz2d.size, 1)] : null,
-      wg: dizi(l.wgp, 1), ku: dizi(l.kure, 4) });
+      y2: y2v(kirpli ? l.yuz2dK : l.yuz2d),
+      wg: dizi(l.wgp, 1), ku: dizi(kirpli ? l.kureK : l.kure, 4) });
+    if (kirpli) Object.assign(r, { p3T: p3v(l.pose3), y2T: y2v(l.yuz2d), kuT: dizi(l.kure, 4) });
     if (secenek.re !== false) r.re = dizi(l.re, 3);
+    // Büyük göz kesiti (eğitim; 08.12): 2 göz × 80×40 gri 0-255, kaynağın yerel pikselinden; yalnız etiketli anlarda ve derste saniyede 1
+    if (secenek.reB !== false && l.reB) { r.reB = Array.from(l.reB); if (l.reBmt !== undefined) r.reBmt = l.reBmt; }
     if (secenek.lm !== false) {
       const L = l.lm;
       r.lm = L && L.length >= 478 ? L.flatMap((q) => [yuv(q.x, 4), yuv(q.y, 4), yuv(q.z, 4)]) : null;
@@ -58,5 +70,29 @@
       },
     };
   }
-  G.KareKayit = { satir, yuv, dizi, kaliteSayaci };
+  // Gönderim sınırı: önce büyük göz kesiti atılır (öznitelikler, yüz noktaları ve etiketler asla). idx verilirse yalnız o sıradaki
+  // reB'li satırlardan atılır. Atılan satır sayısı döner.
+  function reBAt(satirlar, idx = null) {
+    const R = (satirlar || []).filter((s) => s && "reB" in s), sec = idx ? idx.map((i) => R[i]) : R;
+    for (const s of sec) { delete s.reB; delete s.reBmt; }
+    return sec.length;
+  }
+  // govdeYap() gövdeyi (metin) kurar; sinir baytı aşarsa reB sığacak kadar, kayda eşit aralıkla yayılarak seyreltilir (inceleme I3:
+  // hepsi değil). Tahmin reB başına ortalama bayttan; yine aşarsa kalan reB'lerin hepsi atılır.
+  function reBSigdir(govdeYap, sinir, satirlar) {
+    let govde = govdeYap(), atilan = 0;
+    if (govde.length <= sinir) return { govde, atilan };
+    const R = (satirlar || []).filter((s) => s && "reB" in s);
+    if (R.length) {
+      const bas = JSON.stringify(R.map((s) => ({ reB: s.reB, reBmt: s.reBmt }))).length / R.length;
+      const k = Math.min(R.length, Math.ceil((govde.length - sinir) / Math.max(1, bas) * 1.05));
+      if (k < R.length) {
+        const idx = Array.from({ length: k }, (_, j) => Math.floor((j + 0.5) * R.length / k));
+        atilan = reBAt(satirlar, idx); govde = govdeYap();
+      }
+      if (govde.length > sinir) { atilan += reBAt(satirlar); govde = govdeYap(); }
+    }
+    return { govde, atilan };
+  }
+  G.KareKayit = { satir, yuv, dizi, kaliteSayaci, reBAt, reBSigdir };
 })(globalThis);

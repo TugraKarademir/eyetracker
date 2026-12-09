@@ -2,6 +2,8 @@
 import csv
 import io
 import json
+import re
+import os
 import sqlite3
 
 KALITE_ESIK = {"iyi": {"kamerada": 90, "kalibreli": 80, "hz": 8, "hata": 200},
@@ -418,7 +420,87 @@ def ders(con, code):
                 con, "SELECT * FROM events WHERE lesson_code=? ORDER BY t", code)}
 
 
-def ogrenci(con, code, sid):
+# ---- 09.12: dosyadaki yeni veriler (koyu-beyaz karşılaştırması, kamera/ışık olayları). Yalnız kayıtta olan gösterilir; yoksa None.
+_KB_ALAN = ("karsilastirma", "parlaklik", "model", "dersModeli", "ton", "hata")
+_GUVENLI = re.compile(r"^[\w.-]+$")
+
+
+def _klasor_dosya(test_dir, *parca):
+    """test_dir altındaki dosya yolu; parçalar yalnız harf/rakam/._- içerir (klasör dışına çıkılmaz). Yoksa None."""
+    if not test_dir or not all(isinstance(x, str) and _GUVENLI.match(x) and x not in (".", "..") for x in parca):
+        return None
+    yol = os.path.join(test_dir, *parca)
+    return yol if os.path.isfile(yol) else None
+
+
+def koyu_beyaz(test_dir, dosya):
+    """Bakış testi kaydındaki koyu-beyaz karşılaştırması (beyazTur). Nokta ayrıntıları dosyada kalır."""
+    yol = _klasor_dosya(test_dir, os.path.basename(dosya or ""))
+    if not yol:
+        return None
+    try:
+        with open(yol, encoding="utf-8") as f:
+            bt = json.load(f).get("beyazTur")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(bt, dict):
+        return None
+    return {k: bt[k] for k in _KB_ALAN if k in bt}
+
+
+_KAMERA_ALAN = ("width", "height", "frameRate", "exposureMode", "exposureTime", "whiteBalanceMode", "colorTemperature", "focusMode")
+_PTZ = ("pan", "tilt", "zoom")
+
+
+def kamera_isik(test_dir, code, sid):
+    """Ders olay günlüğünden (ders_olay/<DERS>_<sid>.jsonl) kamera açılışları, kilit, ışık uyarıları, kırpma kaymaları,
+    yüz bulunamama oranları ve konum düzeltmeleri. Günlük yoksa None."""
+    yol = _klasor_dosya(test_dir, "ders_olay", f"{code}_{sid}.jsonl")
+    if not yol:
+        return None
+    E = []
+    try:
+        with open(yol, encoding="utf-8") as f:
+            for satir in f:
+                try:
+                    b = json.loads(satir)
+                except ValueError:
+                    continue
+                for o in (b.get("olaylar") if isinstance(b, dict) else None) or []:
+                    if isinstance(o, list) and len(o) >= 2 and isinstance(o[1], str):
+                        E.append(o)
+    except OSError:
+        return None
+    E.sort(key=lambda o: o[0] if isinstance(o[0], (int, float)) else 0)
+    r = {"acilislar": [], "kamera": None, "kilit": [], "isikUyari": [], "kirpKay": {}, "yuzsuzYuzde": [], "konumSonuc": [],
+         "konumAtlandi": 0}
+    for o in E:
+        t, tur, v = o[0], o[1], (o[2] if len(o) > 2 else None)
+        v = v if isinstance(v, dict) else {}
+        if tur == "kameraMod":
+            r["acilislar"].append({"t": t, **{k: v.get(k) for k in ("gelen", "istenen", "enCok", "modSirasi", "uyari")}})
+        elif tur == "kamera":   # son açılışın ayarları (getSettings); pan/tilt/zoom yalnız kamera verdiyse
+            k = {a: v[a] for a in _KAMERA_ALAN if a in v}
+            ptz = {a: v[a] for a in _PTZ if a in v}
+            k["ptz"] = ptz or None
+            r["kamera"] = k
+        elif tur == "kameraKilit":
+            r["kilit"].append({"t": t, **v})
+        elif tur == "isikUyari":
+            r["isikUyari"].append({"t": t, **v})
+        elif tur == "kirpKay":
+            n = str(v.get("neden"))
+            r["kirpKay"][n] = r["kirpKay"].get(n, 0) + 1
+        elif tur == "kalite" and isinstance(v.get("yuzsuzYuzde"), (int, float)):
+            r["yuzsuzYuzde"].append(v["yuzsuzYuzde"])
+        elif tur == "konumAtlandi":   # 09.12: öğrenci "Başla"ya basmadı (atla / zaman aşımı)
+            r["konumAtlandi"] += 1
+        elif tur == "konumSonuc":
+            r["konumSonuc"].append({"t": t, "once": v.get("once"), "olcek": v.get("olcek")})
+    return r
+
+
+def ogrenci(con, code, sid, test_dir=None):
     s = _sorgu(con, "SELECT * FROM students WHERE lesson_code=? AND sid=?", code, sid)
     if not s:
         return None
@@ -442,7 +524,9 @@ def ogrenci(con, code, sid):
         "bilgi": dict(s[0]),
         "onay": _onay(s[0]),
         "bakis_denemeleri": [{"t": r["t"], "durum": r["durum"], "gl_acc": r["gl_acc"], "model": r["model"],
-                              "dosya": r["dosya"]} for r in _bakis_satirlari(con, code, sid)],
+                              "dosya": r["dosya"], "koyu_beyaz": koyu_beyaz(test_dir, r["dosya"])}
+                             for r in _bakis_satirlari(con, code, sid)],
+        "kamera_isik": kamera_isik(test_dir, code, sid),
         "cihaz": cihaz_ozet(son_kur),
         "cihaz_tam": cihaz_tam(son_kur),
         "kalite": _kalite_ozet(rs, _son_hata(con, code, sid)),

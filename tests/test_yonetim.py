@@ -356,5 +356,90 @@ class CihazOnayTest(unittest.TestCase):
         self.assertEqual(r["s3"]["ders"], "Ders2")
 
 
+class YeniVeriTest(unittest.TestCase):
+    """09.12: koyu-beyaz karşılaştırması (bakış testi kaydı) ve kamera/ışık özeti (ders olay günlüğü) yönetim ekranında."""
+
+    def setUp(self):
+        import tempfile, os
+        self.td = tempfile.TemporaryDirectory()
+        self.dir = self.td.name
+        os.makedirs(os.path.join(self.dir, "ders_olay"))
+        self.os = os
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def yaz(self, ad, veri):
+        with open(self.os.path.join(self.dir, ad), "w", encoding="utf-8") as f:
+            f.write(veri if isinstance(veri, str) else json.dumps(veri))
+
+    def test_koyu_beyaz_dosyadan(self):
+        bt = {"karsilastirma": {"koyu9": {"koyu": 389, "beyaz": 358, "fark": -31, "n": [5, 5]}},
+              "parlaklik": {"koyu": 143, "ders": 106}, "model": {"koyu9": 168, "beyaz9": 246},
+              "dersModeli": "karmaH", "ton": {"koyu": "#0f141b", "ders": "rgb(246, 247, 249)"}, "noktalar": [{"x": 1}]}
+        self.yaz("t1.json", {"beyazTur": bt})
+        r = yonetim.koyu_beyaz(self.dir, "t1.json")
+        self.assertEqual(r["karsilastirma"]["koyu9"]["beyaz"], 358)
+        self.assertEqual(r["parlaklik"], {"koyu": 143, "ders": 106})
+        self.assertEqual(r["dersModeli"], "karmaH")
+        self.assertNotIn("noktalar", r)                       # ayrıntı dosyada kalır
+        self.yaz("t2.json", {"beyazTur": None})
+        self.assertIsNone(yonetim.koyu_beyaz(self.dir, "t2.json"))
+        self.yaz("t3.json", {"beyazTur": {"hata": "kamera yok"}})
+        self.assertEqual(yonetim.koyu_beyaz(self.dir, "t3.json"), {"hata": "kamera yok"})
+        self.yaz("bozuk.json", "{")
+        self.assertIsNone(yonetim.koyu_beyaz(self.dir, "bozuk.json"))
+        self.assertIsNone(yonetim.koyu_beyaz(self.dir, "yok.json"))
+        # klasör dışına çıkılmaz: yalnız dosya adı kullanılır (dışarıdaki dosya okunmaz, içerideki aynı ad okunur)
+        dis = self.os.path.join(self.os.path.dirname(self.dir), "disari_kb_test.json")
+        with open(dis, "w", encoding="utf-8") as f:
+            json.dump({"beyazTur": {"hata": "disari"}}, f)
+        try:
+            self.assertIsNone(yonetim.koyu_beyaz(self.dir, "../disari_kb_test.json"))
+        finally:
+            self.os.remove(dis)
+        self.assertEqual(yonetim.koyu_beyaz(self.dir, "../t1.json")["dersModeli"], "karmaH")
+        self.assertIsNone(yonetim.koyu_beyaz(None, "t1.json"))
+
+    def test_kamera_isik_olay_gunlugunden(self):
+        sat = [
+            {"olaylar": [[1000, "kamera", {"width": 1920, "height": 1080, "exposureMode": "manual", "exposureTime": 156.25,
+                                           "whiteBalanceMode": "manual", "colorTemperature": 4600, "zoom": 100}],
+                         [1000, "kameraMod", {"modSirasi": 1, "istenen": "1920x1080@30", "gelen": "1920x1080@30", "enCok": "1920x1080", "uyari": False}],
+                         [1001, "kameraKilit", {"cozulen": ["exposureMode"], "neden": "acilis"}],
+                         [1002, "kirpKay", {"neden": "yuz"}], [1003, "kirpKay", {"neden": "kay"}], [1004, "kirpKay", {"neden": "kay"}]]},
+            {"olaylar": [[2000, "isikUyari", {"deger": 80, "ref": 120, "oran": 0.67, "refKaynak": "beyaz_tur"}],
+                         [2100, "kalite", {"yuzsuzYuzde": 78.1}], [2200, "kalite", {"yuzsuzYuzde": 2.3}],
+                         [2300, "konumSonuc", {"once": 1855, "olcek": {"ax": 1.2, "bx": -841, "ay": 1.2, "by": 2217}}],
+                         [2400, "istek", ["/api/x", 1, 1, 1]], "bozuk", [2500]]},
+        ]
+        self.yaz("ders_olay/D1_s1.jsonl", "\n".join(json.dumps(x) for x in sat) + "\n{bozuk satir\n")
+        r = yonetim.kamera_isik(self.dir, "D1", "s1")
+        self.assertEqual(r["acilislar"], [{"t": 1000, "gelen": "1920x1080@30", "istenen": "1920x1080@30", "enCok": "1920x1080",
+                                           "modSirasi": 1, "uyari": False}])
+        self.assertEqual(r["kamera"]["exposureMode"], "manual")
+        self.assertEqual(r["kamera"]["colorTemperature"], 4600)
+        self.assertEqual(r["kamera"]["ptz"], {"zoom": 100})
+        self.assertEqual(r["kilit"], [{"t": 1001, "cozulen": ["exposureMode"], "neden": "acilis"}])
+        self.assertEqual(r["isikUyari"], [{"t": 2000, "deger": 80, "ref": 120, "oran": 0.67, "refKaynak": "beyaz_tur"}])
+        self.assertEqual(r["kirpKay"], {"yuz": 1, "kay": 2})
+        self.assertEqual(r["yuzsuzYuzde"], [78.1, 2.3])
+        self.assertEqual(r["konumSonuc"], [{"t": 2300, "once": 1855, "olcek": {"ax": 1.2, "bx": -841, "ay": 1.2, "by": 2217}}])
+        self.assertEqual(r["konumAtlandi"], 0)
+        self.yaz("ders_olay/D1_s2.jsonl", json.dumps({"olaylar": [[1, "konumAtlandi", {"neden": "zaman_asimi"}],
+                                                                [2, "konumAtlandi", {"neden": "atla"}]]}) + "\n")
+        self.assertEqual(yonetim.kamera_isik(self.dir, "D1", "s2")["konumAtlandi"], 2)
+        self.assertIsNone(yonetim.kamera_isik(self.dir, "D1", "s9"))           # günlük yok
+        self.assertIsNone(yonetim.kamera_isik(self.dir, "D1", "../x"))         # geçersiz sid
+        self.assertIsNone(yonetim.kamera_isik(None, "D1", "s1"))
+
+    def test_ogrenci_yeni_alanlar(self):
+        con, _, _ = kur()
+        self.yaz("ders_olay/D1_s1.jsonl", json.dumps({"olaylar": [[1, "isikUyari", {"deger": 1}]]}) + "\n")
+        o = yonetim.ogrenci(con, "D1", "s1", test_dir=self.dir)
+        self.assertEqual(len(o["kamera_isik"]["isikUyari"]), 1)
+        self.assertIsNone(yonetim.ogrenci(con, "D1", "s1")["kamera_isik"])    # klasör verilmezse yok (sahte değer yok)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -299,6 +299,14 @@ def veri_paketi():
             for f in sorted(os.listdir(TEST_DIR)):
                 if f.endswith(".json"):
                     z.write(os.path.join(TEST_DIR, f), "bakis_testi/" + f)
+            # 09.12: ders olay günlüğü ve kontrol noktaları (küçük). Ders kareleri (ders_kare, öğrenci başına yüzlerce MB) paket
+            # bellekte kurulduğu için eklenmez; sunucu klasöründen ayrıca alınır.
+            for klasor in ("ders_olay", "ders_olcum"):
+                k = os.path.join(TEST_DIR, klasor)
+                if os.path.isdir(k):
+                    for f in sorted(os.listdir(k)):
+                        if f.endswith(".jsonl"):
+                            z.write(os.path.join(k, f), f"{klasor}/{f}")
         z.writestr("BENIOKU.txt", (
             "DersNabzı model geliştirme veri paketi (" + fmt_ts(time.time()) + ")\n\n"
             "dersler.db   : dersler, öğretmenler (teachers), öğrenciler, 2 sn örnekler (samples: dikkat, bakış payları,\n"
@@ -307,7 +315,10 @@ def veri_paketi():
             "               (calibrations.report: hata, isabet, GazeLab, aktarılan model), olaylar.\n"
             "gazelab.db   : bakış testi oturumları; yöntem başına GazeLab ve kontrol ölçüleri (method_stats),\n"
             "               aşama ve oturum özetleri, ham bakış/baş/fare kayıtları (recordings).\n"
-            "bakis_testi/ : bakış testinin ham günlükleri (tıklama başına kareler, öznitelik özetleri, ısı testi).\n\n"
+            "bakis_testi/ : bakış testinin ham günlükleri (tıklama başına kareler, öznitelik özetleri, ısı testi, koyu-beyaz turu).\n"
+            "ders_olay/   : ders sayfası olay günlüğü (kamera açılışı ve ayarı, kilit, ışık uyarısı, kırpma, konum düzeltmesi).\n"
+            "ders_olcum/  : ders içi kontrol noktaları.\n"
+            "Ders kareleri (test_kayitlari/ders_kare/) büyük olduğu için pakette yoktur; sunucu klasöründen alınır.\n\n"
             "Kamera görüntüsü hiçbir dosyada yoktur; yalnız sayısal ölçümler.\n").encode("utf-8"))
     return buf.getvalue()
 
@@ -1628,7 +1639,7 @@ class Handler(BaseHTTPRequestHandler):
             r = yonetim.ders(con, q.get("code", "").upper())
             return self.send_json(r) if r is not None else self.err("Ders bulunamadı", 404)
         if yol == "ogrenci":
-            r = yonetim.ogrenci(con, q.get("code", "").upper(), q.get("sid", ""))
+            r = yonetim.ogrenci(con, q.get("code", "").upper(), q.get("sid", ""), test_dir=TEST_DIR)
             return self.send_json(r) if r is not None else self.err("Öğrenci bulunamadı", 404)
         if yol == "karsilastirma":
             d = [x.strip().upper() for x in q.get("dersler", "").split(",") if x.strip()]
