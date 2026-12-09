@@ -1399,6 +1399,9 @@ const CIH_SUTUN = [
   ["inc", "Ekran inç (ölçülen)", (r) => r.cihazDetay?.ekranInc],
   ["gozluk", "Gözlük / lens", (r) => r.cihazDetay?.gozluk],
   ["uzaklik", "Uzaklık cm", (r) => r.cihazDetay?.uzaklikCm],
+  ["kamYer", "Kamera konumu", (r) => KAMYER_AD[r.cihazDetay?.kameraKonum] || r.cihazDetay?.kameraKonum],
+  ["kamTur", "Kamera türü", (r) => KAMTUR_AD[r.cihazDetay?.kameraTur] || r.cihazDetay?.kameraTur],
+  ["izleme", "Hareketli nokta (en iyi)", (r) => r.cihazDetay?.izlemeEnIyi],
   ["kamMaks", "Kamera en yüksek", (r) => r.cihazDetay?.kameraMaks],
   ["kamSay", "Kamera sayısı", (r) => r.cihazDetay?.videoGirisSayisi],
   ["heap", "JS bellek sınırı MB", (r) => r.cihazDetay?.jsHeapMB],
@@ -1417,7 +1420,12 @@ const CIH_IPUCU = {
   gl: "GazeLab doğrulamasında derse aktarılan modelin noktalardan ortalama uzaklığı (piksel). Küçük = iyi; 250 px altı geçer.",
   fpsOlc: "Kameranın gerçekte ölçülen kare hızı (son biten bakış testinden).",
   isl: "Yüz bulucunun saniyede işlediği kare.",
+  izleme: "Bakış testindeki hareketli noktada en iyi yöntemin medyan hatası (piksel; işleme gecikmesi dahil).",
+  kamYer: "Katılımcının beyanı: kamera ekranın neresinde.",
 };
+// 09.12: bakış testindeki kamera konumu sorusunun seçenekleri (bakis_test.html KAMYER_AD / KAMTUR_AD ile aynı)
+const KAMYER_AD = { ust_orta: "üstte ortada", ust_sol: "üstte solda", ust_sag: "üstte sağda", alt: "altta", sol: "solda", sag: "sağda", bilmiyorum: "bilmiyor" };
+const KAMTUR_AD = { dahili: "dizüstü (dahili)", harici: "ayrı (USB)", bilmiyorum: "bilmiyor" };
 function evetHayir(v) { return v == null ? null : v ? "evet" : "hayır"; }
 const CIH_SAYFA = 50;   // sayfa başına satır
 async function viewCihazlar(_p, live) {

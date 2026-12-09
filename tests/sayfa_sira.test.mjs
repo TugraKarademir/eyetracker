@@ -41,4 +41,28 @@ assert.match(sayfa, /#guide:has\(> ?#gTxt:empty\) ?\{[^}]*display: ?none !import
 // 09.12: ton geçişi uyarısı bir sonraki noktanın yerinde (uzak köşede değil)
 assert.match(ton, /async function tonaGec\(renk, metin, gecis = false, q = null\)/, "tonaGec nokta almıyor");
 assert.equal((sayfa.match(/await tonaGec\([A-Z_]+, "[^"]+", (true|false), [KB]\[0\]\)/g) || []).length, 2, "tonaGec çağrıları sonraki noktayı vermiyor");
+// 09.12: kamera konumu sorusu (zorunlu, kameraya göre hatırlanır) ve kayıtlara girişi
+assert.match(sayfa, /id="ayarKamYer"/, "kamera konumu sorusu yok");
+assert.match(sayfa, /id="ayarKamTur"/, "kamera türü sorusu yok");
+assert.match(sayfa, /const hazir = gzSecildi && ekSecildi && kySecildi &&/, "kamera konumu zorunlu değil");
+assert.match(sayfa, /katilimci: \{ gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kameraYeri: KAMERA_YERI \}/, "kamera konumu test kaydına girmiyor");
+assert.match(sayfa, /gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kameraYeri: KAMERA_YERI, n: KARE/, "kamera konumu kare başlığına girmiyor");
+assert.match(sayfa, /gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kameraYeri: KAMERA_YERI, zoom:/, "kamera konumu derse aktarılmıyor");
+assert.match(sayfa, /dn_kamera_yeri_/, "kamera konumu hatırlanmıyor");
+// 09.12: hareketli hedef: kontrol noktalarından sonra, koyu-beyazdan önce; yalnız bakış (tıklama yok sayılır); kayda girer
+assert.match(sayfa, /<script src="\/izleme_yol\.js"><\/script>/, "izleme_yol.js yüklenmiyor");
+assert.match(sayfa, /if \(kayit && bakarakTamam\) \{ await hareketliHedef\(\); await beyazTur\(\); \}/, "izleme sırası yanlış");
+const izF = sayfa.slice(sayfa.indexOf("async function hareketliHedef"), sayfa.indexOf("async function hareketliHedef") + 3500);
+assert.match(izF, /bakarak: true/, "izlemede tıklama yok sayılmıyor");
+assert.match(izF, /glFazBasla\("izleme"\)/, "izleme aşaması kaydedilmiyor");
+assert.match(izF, /t0Ep/, "izleme başlangıç anı kaydedilmiyor");
+assert.match(sayfa, /FAZ_TEK: \[[^\]]*"izleme"/, "izlemede RealEye öznitelikleri hesaplanmıyor");
+assert.match(sayfa, /beyazTur: BEYAZ_SONUC, izleme: IZLEME_SONUC/, "izleme sonucu test kaydına girmiyor");
+// 09.12: ders: kamera konumu ders kaydı başlığında; tıklamadan sonraki 0,5 sn her karede büyük göz kesiti
+{
+  const ogr = fs.readFileSync(new URL("../static/student.js", import.meta.url), "utf8");
+  assert.match(ogr, /ekranBoyu: gaze\?\.report\?\.ekranBoyu \?\? null, kameraYeri: gaze\?\.report\?\.kameraYeri \?\? null/, "kamera konumu ders başlığında yok");
+  assert.match(ogr, /if \(olcumSuruyor \|\| t - sonTik < TIK_REB_MS \|\| t - sonReB >= 1000\)/, "tıklamada büyük göz kesiti alınmıyor");
+  assert.match(ogr, /const TIK_REB_MS = 500/);
+}
 console.log("sayfa_sira: tamam");

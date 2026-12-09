@@ -126,6 +126,7 @@ body.gomulu #adimCubuk { font-size: 14px; line-height: 22px; padding: 2px 14px; 
 <script src="/kamera_mod.js"></script>
 <script src="/kirpma.js"></script>
 <script src="/ton_isik.js"></script>
+<script src="/izleme_yol.js"></script>
 <script src="/gaze.js"></script>
 <script src="/gazelab_stats.js"></script>
 <script src="/isi_testi.js"></script>
@@ -302,7 +303,7 @@ function wgyEkle(win, sx, sy, tekrar = 1) {
 // seçilir, SONRA her biri 9 kopyaya açılır (≤900 satır). λ oturum başına seçilir: p_eff × {1e-3, 1e-2, 1e-1, 1, 10} ızgarasında
 // gruplu birini-dışarıda-bırak (grup = bir bakarak noktası / bir düzeltme tıklaması, tüm kareleri ve kopyalarıyla). Yalnız
 // kalibrasyon verisi kullanılır; kontrol ve GazeLab sonuçları seçime hiç girmez.
-const RE = { EN_COK_KARE: 100, MIN_KARE: 10, FAZ_ART: ["bakarak", "duzeltme"], FAZ_TEK: ["gazelab_dogrulama", "kontrol", "isi_testi", "bas_turu", "koyu_kontrol", "beyaz_bakarak", "beyaz_kontrol"],   // koyu/beyaz (09.12): karma/karmaH/reL de ölçülsün   // bas_turu: yalnız karmaH için (reL baş turu verisini kullanmaz)
+const RE = { EN_COK_KARE: 100, MIN_KARE: 10, FAZ_ART: ["bakarak", "duzeltme"], FAZ_TEK: ["gazelab_dogrulama", "kontrol", "isi_testi", "bas_turu", "koyu_kontrol", "beyaz_bakarak", "beyaz_kontrol", "izleme"],   // koyu/beyaz (09.12): karma/karmaH/reL de ölçülsün   // bas_turu: yalnız karmaH için (reL baş turu verisini kullanmaz)
   kareler: [], model: null, kurulum: [], hata: 0, sonHata: null, sure: { tek: { n: 0, ms: 0 }, art: { n: 0, ms: 0 } } };
 function reKanca(p) {   // gaze.js onLandmarks: aynı karenin piksel yüz noktaları
   const l = gaze?.latest, faz = GLK.cur?.stimulus_id; if (!l || typeof reOznitelik !== "function") return;
@@ -1232,6 +1233,43 @@ async function tonaGec(renk, metin, gecis = false, q = null) {
   $("#gTxt").innerHTML = ""; g.style.visibility = "hidden";
   await kameraKilit(true);
 }
+// 09.12: hareketli hedef (izleme, kullanıcı kararı: 30 sn, ~13°/sn). Nokta IzlemeYol boyunca sabit hızla bir tur gezer; yalnız gözle izlenir
+// (guide.bakarak: tıklama yok sayılır). Kayıt: kare başına hedef (kareHedef, aşama "izleme"), yolun tanımı ve başlangıç anı t0Ep (epoch ms):
+// kameranın çekim anındaki gerçek hedef sonradan aynı formülle hesaplanır. Yöntem başına izleme hatası ölçülür; derse aktarılan modele ÖĞRETİLMEZ.
+// Kare tamponu yalnız son 8 sn'yi tuttuğu için tahminler hareket sırasında, her yeni karede toplanır.
+let IZLEME_SONUC = null;
+async function hareketliHedef() {
+  const Y = IzlemeYol.olustur(innerWidth, innerHeight), S = IzlemeYol.SURE_SN, [bx, by] = IzlemeYol.konum(Y, 0);
+  await hazirKarti(`🎯 Hareketli nokta (${S} sn)`, `Sarı nokta ekranda sürekli dolaşacak. <b>Yalnız gözünüzle izleyin</b>; başınızı sabit tutun, tıklamayın.`);
+  const q = { x: Math.round(bx), y: Math.round(by) };
+  guide = { round: "izleme", targets: [q], total: 1, startN: 0, ozet: "", meds: [], bakarak: true };
+  const O = [];
+  try {
+    guideShow(); q.el.classList.remove("bakis");
+    noktaEtiket(q, "gözünüzle izleyin — tıklamayın");
+    await sleep(1500); noktaEtiketSil();   // ilk konumda kısa bekleme: göz noktayı bulsun
+    glFazBasla("izleme");
+    const t0 = performance.now() / 1000, t0Ep = Math.round(performance.timeOrigin + performance.now()), o = gaze._off();
+    let sonT = t0;
+    await new Promise((bitti) => {
+      const adim = () => {
+        for (const b of buf) if (b.t > sonT && b.t <= t0 + S) { sonT = b.t; if (!b.blink) O.push({ s: b.t - t0, tahmin: glTahmin(b, o) }); }
+        const sn = performance.now() / 1000 - t0;
+        if (sn >= S) return bitti();
+        const [x, y] = IzlemeYol.konum(Y, sn);
+        q.x = Math.round(x); q.y = Math.round(y); q.el.style.left = q.x + "px"; q.el.style.top = q.y + "px";
+        requestAnimationFrame(adim);
+      };
+      requestAnimationFrame(adim);
+    });
+    glFazBitir();
+    const hata = IzlemeYol.ozet(O, (sn) => IzlemeYol.konum(Y, sn));
+    IZLEME_SONUC = { yol: Y.tanim, L: Math.round(Y.L), hizPxSn: Math.round(Y.L / S), t0Ep, sureSn: S, isinmaSn: IzlemeYol.ISINMA_SN, kare: O.length, hata,
+      not: "hata: kare işlendiği andaki hedefe göre (işleme gecikmesi dahil); kesin eşleme için karelerin çekim anı (ct) ve yol tanımı kullanılmalı" };
+    tlog(`İZLEME (hareketli nokta, ${S} sn, ${IZLEME_SONUC.hizPxSn} px/sn, ${O.length} kare): ${Object.entries(hata).sort((a, b) => a[1].medyan - b[1].medyan).map(([k, v]) => `${k} ${v.medyan} px`).join(" · ") || "ölçüm yok"}`, { izleme: IZLEME_SONUC });
+  } catch (e) { tlog(`İZLEME yapılamadı: ${e?.message || e}`); }
+  finally { document.querySelectorAll(".tgt").forEach((n) => n.remove()); noktaEtiketSil(); guide = null; }
+}
 async function beyazTur() {
   const parlak = { koyu: [], ders: [] }, K = kontrolNoktalari(), B = bakisDesen(), top = K.length + B.length + K.length;
   for (const r of KARE.kareler) if (r.a === "bakarak" && Number.isFinite(r.q?.[0])) parlak.koyu.push(r.q[0]);   // koyu bakış noktalarının kareleri
@@ -1582,7 +1620,7 @@ async function guideFinish(neden) {
     tlog("Tüm veri: konsolda copy(testLog) yazıp yapıştırabilirsiniz");
   }
   // Önce ısı verisi: ana kayıttaki ısı testi özeti (ayriGonderildi, isiTestiDosya) gönderimin gerçek sonucunu göstersin. Biri başarısız olsa da diğeri gider.
-  if (kayit && bakarakTamam) await beyazTur();   // 09.12: aynı ölçüm ders tonunda (koyu model derste kalır)
+  if (kayit && bakarakTamam) { await hareketliHedef(); await beyazTur(); }   // 09.12: önce hareketli nokta (koyu ekran), sonra aynı ölçüm ders tonunda (koyu model derste kalır)
   const isiDosya = await isiTestiGonder(null);
   await kareGonder();   // kare başına öznitelikler (ortak eğitim): ana kayıttan önce, ana kayıttaki "kare" özeti sonucu göstersin
   // glAcc, gösterilen modelle (aktarılan yöntem) aynı modelin GazeLab doğruluğu olmalı (08.12: kartta karmaH yanında ana modelin 133 px'i çıkıyordu)
@@ -1803,7 +1841,7 @@ async function testKaydiGonderNow(sureMs) {
   const ac = new AbortController(), zaman = setTimeout(() => ac.abort(), sureMs);
   try {
     const cihaz = navigator.userAgent.match(/Android[^;)]*|iPhone|Windows NT [\d.]+|Mac OS X/)?.[0] || "bilinmiyor";
-    const govde = JSON.stringify({ kimlik: KAYIT_KIMLIK, ...BAGLAM, ...KAYIT_SONUC, cihaz, ua: navigator.userAgent, cihaz2: cihaz2(), cihazTam: CIHAZ_TAM, yazilim: YAZILIM, katilimci: { gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU }, ekran: `${screen.width}x${screen.height}`, pencere: `${innerWidth}x${innerHeight}`, log: testLog, tiklamaOz: tiklamaOz, beyazTur: BEYAZ_SONUC, kare: kareOzet(), gazelab: glPaket() });
+    const govde = JSON.stringify({ kimlik: KAYIT_KIMLIK, ...BAGLAM, ...KAYIT_SONUC, cihaz, ua: navigator.userAgent, cihaz2: cihaz2(), cihazTam: CIHAZ_TAM, yazilim: YAZILIM, katilimci: { gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kameraYeri: KAMERA_YERI }, ekran: `${screen.width}x${screen.height}`, pencere: `${innerWidth}x${innerHeight}`, log: testLog, tiklamaOz: tiklamaOz, beyazTur: BEYAZ_SONUC, izleme: IZLEME_SONUC, kare: kareOzet(), gazelab: glPaket() });
     SON_GOVDE = govde;
     const t0 = performance.now();
     const r = await fetch("/api/testlog", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ac.signal, body: govde });
@@ -1870,7 +1908,7 @@ function kareBaslik() {
     ton: { koyu: KOYU_TON, ders: DERS_TON, asama: "beyaz_bakarak ve beyaz_kontrol aşamaları ders tonunda (ders), diğerleri koyu (koyu_kontrol dahil)" },   // 09.12 beyaz tur
     // aşama başına kare akışı kalitesi (kare_kayit.js kaliteSayaci). gozluk/n/tasma/hata önceden yanlışlıkla bu yorumun içinde kalmıştı (kayda girmiyordu)
     kalite: { tum: KARE.akis?.al() ?? null, ...Object.fromEntries(Object.entries(KARE.kalite).map(([a, s]) => [a, s.al()])) },
-    gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, n: KARE.kareler.length, tasma: KARE.tasma, hata: KARE.hata,
+    gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kameraYeri: KAMERA_YERI, n: KARE.kareler.length, tasma: KARE.tasma, hata: KARE.hata,
     olay: window.OlayGunlugu?.ozet() ?? null };
 }
 const kareOlaylar = () => window.OlayGunlugu?.hepsi() ?? null;
@@ -2049,6 +2087,13 @@ const GLAB = true;   // ?gazelab=0: GazeLab doğrulaması her zaman yapılır
 // Aynı bilgisayarda farklı kişiler test olacağı için tarayıcıya kaydedilmez; yalnız bu sayfa açıkken (yeniden denemede) hatırlanır.
 const GOZLUK_AD = { yok: "Gözlük/lens yok", gozluk: "Gözlük", lens: "Kontakt lens", belirtmedi: "Belirtmek istemiyor" };
 let GOZLUK = null;
+// 09.12: kameranın ekrana göre yeri ve türü (katılımcı beyanı; farklı cihazlardan gelen veriyi birleştirmek için ekran–kamera geometrisi).
+// Zorunlu; aynı tarayıcıda aynı kamera (etiketine göre) için hatırlanır. "bilmiyorum" seçilebilir.
+const KAMYER_AD = { ust_orta: "Ekranın üstünde, ortada", ust_sol: "Ekranın üstünde, solda", ust_sag: "Ekranın üstünde, sağda",
+  alt: "Ekranın altında", sol: "Ekranın solunda", sag: "Ekranın sağında", bilmiyorum: "Bilmiyorum" };
+const KAMTUR_AD = { dahili: "Dizüstünün kendi kamerası", harici: "Ayrı (USB) kamera", bilmiyorum: "Bilmiyorum" };
+let KAMERA_YERI = null;   // { konum, tur, kaynak: "beyan" }
+const kamYerAnahtar = (etiket) => "dn_kamera_yeri_" + String(etiket || "bilinmeyen").slice(0, 80);
 let EKRAN_BOYU = null;   // fiziksel ekran boyutu (static/ekran_boyu.js kayit()): kamera adımında kart ya da inç; zorunlu
 // Kaydı üreten yazılım (sonradan farklı sürümlerle alınmış veriler ayrılabilsin; sunucu kendi kod sürümünü ayrıca ekler)
 const YAZILIM = { sayfa: "bakis_test", mediapipe: typeof MP_BASE !== "undefined" ? MP_BASE : null, model: typeof MP_MODEL !== "undefined" ? MP_MODEL : null, kareSurum: 2 };
@@ -2409,6 +2454,11 @@ async function kameraAyari() {
     <label style="display:flex;gap:8px;align-items:center">👓 Gözlük ya da lens kullanıyor musunuz? <span id="ayarGozlukUyari" style="color:#f59e0b">(seçin)</span>
       <select id="ayarGozluk" style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit">
         <option value="">Seçiniz</option>${Object.entries(GOZLUK_AD).map(([k, v]) => `<option value="${k}"${GOZLUK === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center">📷 Kameranız nerede? <span id="ayarKamUyari" style="color:#f59e0b">(seçin)</span>
+      <select id="ayarKamYer" style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit">
+        <option value="">Konum seçin</option>${Object.entries(KAMYER_AD).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+      <select id="ayarKamTur" style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit">
+        <option value="">Tür seçin</option>${Object.entries(KAMTUR_AD).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center">📏 Ekranınızın boyutu: <span id="ayarEkranUyari" style="color:#f59e0b">(kartla ölçün ya da seçin)</span>
       <button id="kartAc" style="font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit;cursor:pointer">💳 Kartla ölç</button> ya da
       <select id="ayarInc" style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit">
@@ -2421,6 +2471,10 @@ async function kameraAyari() {
       <div style="display:flex;gap:8px"><button id="kartTamam" style="font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit;cursor:pointer;border-color:#22c55e;color:#22c55e">✓ Kartla aynı boyda</button><button id="kartIptal" style="font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit;cursor:pointer">Vazgeç</button></div></div>
     <button id="ayarTamam" disabled style="font:inherit;font-size:20px;padding:10px 28px;border-radius:12px;border:2px solid #facc15;background:#1c2633;color:#facc15;cursor:pointer;opacity:.5">Kalibrasyona geç</button>`;
   document.body.append(K);
+  // ---- kamera konumu: aynı kamerada önceki seçim hazır gelir ----
+  try { const ky = JSON.parse(localStorage.getItem(kamYerAnahtar(track?.label)) || "null");
+    if (ky && KAMYER_AD[ky.konum]) K.querySelector("#ayarKamYer").value = ky.konum;
+    if (ky && KAMTUR_AD[ky.tur]) K.querySelector("#ayarKamTur").value = ky.tur; } catch {}
   // ---- ekran boyutu: kart (kesin) ya da inç / bilmiyorum; aynı çözünürlükte önceki ölçüm tarayıcıda saklıysa hazır gelir ----
   const ekSw = screen.width, ekSh = screen.height;
   let kartSonuc = null, incSec = "", ekKaynak = "bu_oturum";
@@ -2503,7 +2557,9 @@ async function kameraAyari() {
     K.querySelector("#ayarGozlukUyari").style.display = gzSecildi ? "none" : "";
     const ekSecildi = !!ekranKayit();   // ekran boyutu da zorunlu (kart, inç ya da "Bilmiyorum")
     K.querySelector("#ayarEkranUyari").style.display = ekSecildi ? "none" : "";
-    const hazir = gzSecildi && ekSecildi && ((ok && simdi() - okSince > 800) || simdi() - t0 > 15000);   // gazelab: 0,8 sn yüz; 15 sn sonra yine de devam
+    const kySecildi = !!KAMYER_AD[K.querySelector("#ayarKamYer").value] && !!KAMTUR_AD[K.querySelector("#ayarKamTur").value];   // 09.12: kamera konumu da zorunlu
+    K.querySelector("#ayarKamUyari").style.display = kySecildi ? "none" : "";
+    const hazir = gzSecildi && ekSecildi && kySecildi && ((ok && simdi() - okSince > 800) || simdi() - t0 > 15000);   // gazelab: 0,8 sn yüz; 15 sn sonra yine de devam
     const b = K.querySelector("#ayarTamam"); b.disabled = !hazir; b.style.opacity = hazir ? 1 : 0.5;
     K.querySelector("#ayarDurum").textContent = GOMULU ? sade : durum; K.querySelector("#ayarDurum").style.color = renk;
     const st = track?.getSettings?.() || {};
@@ -2514,6 +2570,9 @@ async function kameraAyari() {
   await new Promise((ok) => { K.querySelector("#ayarTamam").onclick = (e) => { e.stopPropagation(); ok(); }; });
   GOZLUK = GOZLUK_AD[K.querySelector("#ayarGozluk").value] ? K.querySelector("#ayarGozluk").value : null;
   EKRAN_BOYU = ekranKayit();
+  { const ko = K.querySelector("#ayarKamYer").value, tu = K.querySelector("#ayarKamTur").value;
+    KAMERA_YERI = KAMYER_AD[ko] && KAMTUR_AD[tu] ? { konum: ko, tur: tu, kaynak: "beyan" } : null;
+    if (KAMERA_YERI) try { localStorage.setItem(kamYerAnahtar(track?.label), JSON.stringify({ konum: ko, tur: tu })); } catch {} }
   if (EKRAN_BOYU && EKRAN_BOYU.yontem !== "bilmiyorum") {
     try { localStorage.setItem(EkranBoyu.saklaAnahtar(ekSw, ekSh), JSON.stringify({ kartGenPx: EKRAN_BOYU.kartGenPx, pxMm: EKRAN_BOYU.pxMm, inc: EKRAN_BOYU.inc })); } catch {}
   }
@@ -2646,6 +2705,8 @@ function glOturumTablosu() {
     ["Cihaz", "Tarayıcı / tür", `${d.browser} / ${d.type}`], ["Cihaz", "Dil", d.lang],
     ["Katılımcı", "Gözlük / lens", GOZLUK ? GOZLUK_AD[GOZLUK] : null],
     ["Katılımcı", "Ekran boyutu", EKRAN_BOYU ? EkranBoyu.metin(EKRAN_BOYU) : null],
+    ["Katılımcı", "Kamera konumu (beyan)", KAMERA_YERI ? `${KAMYER_AD[KAMERA_YERI.konum]} · ${KAMTUR_AD[KAMERA_YERI.tur]}` : null],
+    ["İzleme", "Hareketli nokta (medyan hata, en iyi 3)", IZLEME_SONUC ? Object.entries(IZLEME_SONUC.hata).sort((a, b) => a[1].medyan - b[1].medyan).slice(0, 3).map(([k, v]) => `${k} ${v.medyan} px`).join(" · ") || "ölçüm yok" : null],
     ["Baş", "Referans poz (bakarak kalibrasyon)", GLK.headBase ? `yaw ${r1(GLK.headBase.yaw)}°, pitch ${r1(GLK.headBase.pitch)}°, roll ${r1(GLK.headBase.roll)}°` : null],
     ["Baş", "Sınırlar", `±${GL.LIMITS.angle}°, mesafe ±%${GL.LIMITS.scale}, kayma %${GL.LIMITS.shift}`],
     ...(() => { const Z = clicks.map((k) => k.zaman).filter(Boolean), m = (f) => { const v = Z.map(f).filter(Number.isFinite); return v.length ? Math.round(med(v)) : null; };
@@ -3078,7 +3139,7 @@ $("#saveBtn").onclick = () => {
   const acc = med(last.map((c) => c.err)), hit3 = Math.round(100 * last.filter((c) => c.cellOk).length / last.length);
   const report = { acc, prec: null, hit3, deg: +(Math.atan((acc * 0.0265) / 55) * 180 / Math.PI).toFixed(1), at: Date.now(),
                    kamera: `${video.videoWidth}x${video.videoHeight}`, kaynak: "tıklama testi", n: clicks.length, kameraKonumu: camPos, profil, yuz,
-                   basRef: basReferansi(), gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, zoom: gaze.zoom || 1, zoomC: gaze.zoomC || null, gazelab: GLK.dog?.yontem?.[sec.kod] ? { acc: r1(GLK.dog.yontem[sec.kod].acc), prec: r1(GLK.dog.yontem[sec.kod].prec) } : null,
+                   basRef: basReferansi(), gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kameraYeri: KAMERA_YERI, zoom: gaze.zoom || 1, zoomC: gaze.zoomC || null, gazelab: GLK.dog?.yontem?.[sec.kod] ? { acc: r1(GLK.dog.yontem[sec.kod].acc), prec: r1(GLK.dog.yontem[sec.kod].prec) } : null,
                    aktarim: { kod: ak ? sec.kod : "biz", ad: YONTEM[ak ? sec.kod : "biz"], gerekce: ak || sec.kod === "biz" ? sec.gerekce : `${sec.kod} modeli yok, ana model` } };
   if (profil) tlog(`göz/yüz profili kaydedildi: ekrana bakarken en yüksek kırpma ${profil.kirpmaMax.toFixed(2)} (ders sayfasında göz kapalı eşiği buna göre ayarlanır)`, profil);
   gaze.model = model; gaze.wgModel = modelM; gaze.geom = gaze._curGeom(); gaze.report = report;

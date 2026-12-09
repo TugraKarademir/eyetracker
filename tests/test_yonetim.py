@@ -497,3 +497,28 @@ class DerslerSayilarTest(unittest.TestCase):
         bakis_testi_yaz(con, "D1", "s2", 108, "b.json", "suruyor")
         r = yonetim.dersler(con)[0]
         self.assertEqual((r["n_kamerali"], r["n_bakis_bitti"]), (1, 1))
+
+
+class KameraYeriIzlemeTest(unittest.TestCase):
+    """09.12: kamera konumu beyanı ve hareketli nokta (izleme) sonucu cihaz ayrıntısına girer."""
+
+    def test_kamera_yeri_ve_izleme(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as td:
+            ad = "20261209_120000_D1_s1_x.json"
+            with open(os.path.join(td, ad), "w", encoding="utf-8") as f:
+                json.dump({"katilimci": {"gozluk": "yok", "kameraYeri": {"konum": "ust_orta", "tur": "harici", "kaynak": "beyan"}},
+                           "izleme": {"hata": {"biz": {"n": 300, "medyan": 140}, "reL": {"n": 300, "medyan": 95}}, "hizPxSn": 499}}, f)
+            d = yonetim.cihaz_detay(None, yonetim.bakis_cihaz(td, ad))
+        self.assertEqual(d["kameraKonum"], "ust_orta")
+        self.assertEqual(d["kameraTur"], "harici")
+        self.assertEqual(d["izlemeEnIyi"], "reL 95 px")
+
+    def test_eski_kayit_none(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "a.json"), "w", encoding="utf-8") as f:
+                json.dump({"katilimci": {"kameraYeri": "bozuk"}, "izleme": None}, f)
+            d = yonetim.cihaz_detay(None, yonetim.bakis_cihaz(td, "a.json"))
+        self.assertIsNone(d["kameraKonum"])
+        self.assertIsNone(d["izlemeEnIyi"])

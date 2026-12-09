@@ -343,7 +343,7 @@ function dersKareBagla() {
 // Aynı anda tek tur (DERS_KARE.suruyor = sürmekte olan tur); ders sonu bunu bekleyip son turu yapar. Döner: hepsi gitti mi.
 // Gönderilmekte olan (uçuştaki) kareler/beden DERS_KARE.ucusta / DERS_BEDEN.ucusta'da durur: sayfa o anda kapanırsa yedeğe girer.
 const dersBaslik = () => ({ bsAd: DERS_KARE.bsAd, timeOrigin: Math.round(performance.timeOrigin), ekran: [screen.width, screen.height], pencere: [innerWidth, innerHeight],
-  dpr: devicePixelRatio, yazilim: DERS_YAZILIM, tasma: DERS_KARE.tasma, gozluk: gaze?.report?.gozluk ?? null, ekranBoyu: gaze?.report?.ekranBoyu ?? null,
+  dpr: devicePixelRatio, yazilim: DERS_YAZILIM, tasma: DERS_KARE.tasma, gozluk: gaze?.report?.gozluk ?? null, ekranBoyu: gaze?.report?.ekranBoyu ?? null, kameraYeri: gaze?.report?.kameraYeri ?? null,
   model: gaze?.secim?.kod || (gaze?.model ? "biz" : null), kayma: gaze?.kaymaBilgi?.() || null });
 // Tarayıcı yedeği (static/ders_yedek.js): sekme gizlenince, sayfa kapanırken ve gönderim başarısız olunca bekleyen veri IndexedDB'ye
 // yazılır; bekleyen yoksa kayıt silinir. Sayfa yeniden açılınca saklı kayıtlar "yedekten" işaretli gönderilir.
@@ -640,11 +640,15 @@ async function startGaze() {
   // 08.12: kırpma penceresinin her yeniden konumlanması kayda; büyük göz kesiti (reB) etiketli anlarda (kontrol noktası, konum
   // düzeltmesi) her kare, yoksa saniyede 1 kare
   gaze.onKirpKay = (p, neden) => window.OlayGunlugu?.ekle("kirpKay", { neden, x0: p.x0, y0: p.y0, cw: p.cw, ch: p.ch });
-  let sonReB = 0;
+  // 09.12: tıklama da etiketli an (kişi büyük olasılıkla tıkladığı yere bakar): tıklamadan sonraki TIK_REB_MS boyunca her karede kesit.
+  // Tıklamadan önceki kareler için alınamaz (kesit kare işlenirken çıkarılır). Tıklamanın kendisi olay günlüğünde (tik) zaten var.
+  let sonReB = 0, sonTik = -1e9;
+  const TIK_REB_MS = 500;
+  document.addEventListener("pointerdown", () => { sonTik = performance.now(); }, { capture: true, passive: true });
   gaze.reBIste = () => {
     if (!DERS_KARE.acik || !DERS_KARE.tam) return false;
     const t = performance.now();
-    if (olcumSuruyor || t - sonReB >= 1000) { sonReB = t; return true; }
+    if (olcumSuruyor || t - sonTik < TIK_REB_MS || t - sonReB >= 1000) { sonReB = t; return true; }
     return false;
   };
   if (NOKTA) {

@@ -309,7 +309,8 @@ def _cihaz_ozet(setup):
 CIHAZ_DETAY_ALAN = ("ekran", "ekranKullanilabilir", "dpr", "renkDerinligi", "tamEkran", "pencere", "jsHeapMB",
                     "webgl2", "webgpu", "webgpuMimari", "kameraMaks", "videoGirisSayisi", "agTuru", "agHizMbps",
                     "agGecikmeMs", "dil", "saatDilimi", "dokunmatikNokta", "uzaklikCm", "isciGecikmeMs",
-                    "gozluk", "ekranInc", "ekranIncYontem", "kameraFpsOlculen", "kameraFpsKaynak")
+                    "gozluk", "ekranInc", "ekranIncYontem", "kameraFpsOlculen", "kameraFpsKaynak",
+                    "kameraKonum", "kameraTur", "izlemeEnIyi")
 _TEST_CIHAZ = {}   # yol -> (mtime, sonuç); test dosyası değişmedikçe yeniden okunmaz
 
 
@@ -331,7 +332,14 @@ def bakis_cihaz(test_dir, dosya):
     oz, kat = _d(d.get("cihazOzet")), _d(d.get("katilimci"))
     eb = _d(kat.get("ekranBoyu"))
     inc = _say(eb.get("kartInc")) if eb.get("yontem") == "kart" and _say(eb.get("kartInc")) else _say(eb.get("inc"))
+    ky = _d(kat.get("kameraYeri"))
+    iz = {k: _say(_d(v).get("medyan")) for k, v in _d(_d(d.get("izleme")).get("hata")).items()}
+    iz = {k: v for k, v in iz.items() if v is not None}
     out = {"kameraFpsOlculen": _say(oz.get("kameraFpsOlculen")),
+           # 09.12: kamera konumu (katılımcı beyanı) ve hareketli noktada en iyi yöntemin medyan hatası
+           "kameraKonum": ky.get("konum") if isinstance(ky.get("konum"), str) else None,
+           "kameraTur": ky.get("tur") if isinstance(ky.get("tur"), str) else None,
+           "izlemeEnIyi": (lambda k: f"{k} {iz[k]:g} px")(min(iz, key=iz.get)) if iz else None,
            "gozluk": kat.get("gozluk") if isinstance(kat.get("gozluk"), str) else None,
            "ekranInc": inc, "ekranIncYontem": eb.get("yontem") if isinstance(eb.get("yontem"), str) else None}
     _TEST_CIHAZ[yol] = (mt, out)
@@ -363,6 +371,7 @@ def cihaz_detay(setup, bakis=None):
         "uzaklikCm": _say(setup.get("uzaklikCm")), "isciGecikmeMs": _say(setup.get("gecikmeMs")),
         "gozluk": yazi(bakis.get("gozluk")), "ekranInc": _say(bakis.get("ekranInc")), "ekranIncYontem": yazi(bakis.get("ekranIncYontem")),
         "kameraFpsOlculen": fps, "kameraFpsKaynak": "bakış testi" if fps is not None else None,
+        "kameraKonum": yazi(bakis.get("kameraKonum")), "kameraTur": yazi(bakis.get("kameraTur")), "izlemeEnIyi": yazi(bakis.get("izlemeEnIyi")),
     }
     return {a: out.get(a) for a in CIHAZ_DETAY_ALAN}
 
