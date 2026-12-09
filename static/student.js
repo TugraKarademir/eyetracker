@@ -43,20 +43,16 @@ $("#joinBtn").disabled = !$("#agree").checked;   // tarayıcı geri gelince kutu
 
 // Kamera modu (08.12): açılışta istenen/gelen mod kayda; çözünürlük ya da kare hızı belirgin düşükse öğrenciye uyarı
 // Işık azalması uyarısı (09.12, kullanıcı kararı): görüntü parlaklığı (kalite q[0]) referansın %80'inin altına 10 sn'den uzun
-// inerse öğrenciye uyarı (2 dakikada en çok bir). Referans: bu ders + öğrencinin beyaz kalibrasyon turundaki parlaklık (ders ekranıyla
-// aynı ton); yoksa dersin ilk 20 sn'si. Kalibrasyon çerçevesi açıkken ve ders duraklatılmışken bakılmaz. Olay günlüğüne "isikUyari".
-let ISIK_D = null, ISIK_REF = undefined;
+// inerse öğrenciye uyarı (2 dakikada en çok bir). Referans: dersin ilk 20 sn'si (09.12: beyaz kalibrasyon turu kaldırıldı;
+// ders ekranı kalibrasyonla aynı koyu tonda). Kalibrasyon çerçevesi açıkken ve ders duraklatılmışken bakılmaz. Olay günlüğüne "isikUyari".
+let ISIK_D = null;
 function isikKontrol(l) {
   if (!window.TonIsik || !l || l.yok) return;
-  let kayit = null; try { kayit = localStorage.getItem(`dn_isik_ref_${CODE}_${SID}`); } catch {}
-  if (kayit !== ISIK_REF) {   // ilk kare ya da yeni (beyaz turlu) kalibrasyon: izleme yeni referansla baştan
-    ISIK_REF = kayit; let ref = null; try { ref = JSON.parse(kayit || "null")?.ref ?? null; } catch {}
-    ISIK_D = null; ISIK_D = { ...TonIsik.isikIzle(null, null, performance.now() / 1000, { ref }).d };
-  }
+  if (!ISIK_D) ISIK_D = { ...TonIsik.isikIzle(null, null, performance.now() / 1000).d };
   const r = TonIsik.isikIzle(ISIK_D, l.q?.[0], performance.now() / 1000);
   ISIK_D = r.d;
   if (r.uyari) {
-    window.OlayGunlugu?.ekle("isikUyari", { deger: Math.round(r.deger), ref: Math.round(r.ref), oran: Math.round(r.oran * 100) / 100, refKaynak: ISIK_REF ? "beyaz_tur" : "ders_basi" });
+    window.OlayGunlugu?.ekle("isikUyari", { deger: Math.round(r.deger), ref: Math.round(r.ref), oran: Math.round(r.oran * 100) / 100, refKaynak: "ders_basi" });
     toast("💡 Yüzünüz karardı: odanın ışığı azalmış olabilir. Işığı açın ya da yüzünüzü aydınlatın; bakış takibi karanlıkta bozulur.", 8000);
   }
 }
@@ -702,9 +698,7 @@ function bakisTestiAc() {
   const f = kalCerceve = document.createElement("iframe");
   // kmod: gömülü test aynı kamerayı bu sayfanın modunda açsın (farklı mod isterse kamera yeniden yapılandırılır, ders akışı bozulur)
   const st = stream?.getVideoTracks?.()[0]?.getSettings?.() || {}, kmod = st.width ? `&kmod=${st.width}x${st.height}@${Math.round(st.frameRate || 0)}` : "";
-  // 09.12: beyaz tur ders sayfasının gerçek arka planıyla yapılır (açık/koyu tema)
-  const ton = getComputedStyle(document.body).backgroundColor || "";
-  f.src = `/bakis_test.html?gomulu=1&ders=${encodeURIComponent(CODE || "")}&sid=${encodeURIComponent(SID || "")}${kmod}${ton ? `&ton=${encodeURIComponent(ton)}` : ""}`; f.allow = "camera; fullscreen; autoplay"; f.allowFullscreen = true; f.title = "Bakış kalibrasyonu";
+  f.src = `/bakis_test.html?gomulu=1&ders=${encodeURIComponent(CODE || "")}&sid=${encodeURIComponent(SID || "")}${kmod}`; f.allow = "camera; fullscreen; autoplay"; f.allowFullscreen = true; f.title = "Bakış kalibrasyonu";
   Object.assign(f.style, { position: "fixed", inset: "0", width: "100vw", height: "100vh", border: "0", zIndex: "9999", background: "#0f141b" });
   document.body.append(f);
 }

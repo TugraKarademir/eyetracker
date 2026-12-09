@@ -1,5 +1,5 @@
 // bakis_test.html: sayfa düzeyindeki kod, QS (adres parametreleri) tanımlanmadan önce QS'yi kullanmamalı.
-// 09.12: beyaz tur için eklenen `const DERS_TON = QS.get(...)` QS'den önce çalışıp sayfanın bütün betiğini durduruyordu
+// 09.12: (eski beyaz tur) `const DERS_TON = QS.get(...)` QS'den önce çalışıp sayfanın bütün betiğini durduruyordu
 // (kalibrasyon başlamıyordu). Fonksiyon gövdeleri sonra çalıştığı için yalnız girintisiz (sayfa düzeyi) satırlara bakılır.
 // Çalıştırma: node tests/sayfa_sira.test.mjs
 import fs from "node:fs";
@@ -19,41 +19,27 @@ for (const [ad, m] of [["bakis_test.html", sayfa], ["student.js", ogr]]) {
   assert.match(m, /const KILIT_ACIK = KameraMod\.kilitIstendi\(location\.search\)/, `${ad}: kilit varsayılanı KameraMod.kilitIstendi ile değil`);
 }
 assert.match(ogr, /KameraMod\.coz\([^)]*\)[^\n]*neden: "acilis"/, "student.js: kamera açılınca kilit çözülmüyor");
-// 09.12: kamera ayarı yüz payını kırpmayla aynı ölçüyle (Kirpma.yuzPay) ölçer; ton beklemesinde talimat kutusu boş kalmaz
+// 09.12: kamera ayarı yüz payını kırpmayla aynı ölçüyle (Kirpma.yuzPay) ölçer
 assert.match(sayfa, /yuzPay = Kirpma\.yuzPay\(f\.box, k, vw, vh\)/, "kamera ayarı yüz payını Kirpma.yuzPay ile ölçmüyor");
-const ton = sayfa.slice(sayfa.indexOf("async function tonaGec"), sayfa.indexOf("async function beyazTur"));
-assert.match(ton, /#gTxt"\)\.innerHTML = metin/, "ton beklemesinde talimat kutusu boş");
-assert.equal((sayfa.match(/await tonaGec\([A-Z_]+, "[^"]+"/g) || []).length, 1, "tonaGec çağrıları metin vermiyor");
-// 09.12 (2. sürüm): beyaz bölüm mevcut modeli ders tonunda düzeltir: uyarı ortada, önce ölçülen 5 tıklama sonra öğretilir, sonra kontrol, sonra derse aktarım
+// 09.12 (kullanıcı kararı): beyaz ekran bölümü kaldırıldı; ders sayfası kalibrasyonla aynı koyu temaya sabit
 {
-  const bt = sayfa.slice(sayfa.indexOf("async function beyazTur"), sayfa.indexOf("async function bakarakKalibrasyon"));
-  assert.match(bt, /tonaGec\(DERS_TON, "Ekran beyaza dönüyor[^"]*", true,\s*\{ x: Math\.round\(innerWidth \/ 2\), y: Math\.round\(innerHeight \/ 2\) \}\)/, "beyaz uyarısı ortada değil");
-  const i1 = bt.indexOf('tiklamaTuru(O, "beyaz_once")'), i2 = bt.indexOf("ogret(b.win"), i3 = bt.indexOf('tiklamaTuru(K, "beyaz_kontrol")'), i4 = bt.indexOf('$("#saveBtn").onclick()');
-  assert.ok(i1 > 0 && i1 < i2 && i2 < i3 && i3 < i4, "beyaz bölüm sırası yanlış (ölç → düzelt → kontrol → aktar)");
-  assert.match(bt, /uzakNoktalar\(onceki, 10\)/, "beyaz noktaları kullanılmamış yerlerden seçilmiyor");
-  assert.match(bt, /TonIsik\.ikiyeBol\(U\)/, "beyaz noktaları yakın çiftlere bölünmüyor");
-  assert.doesNotMatch(bt, /new GazeModel\(\); m\.fit/, "beyazda sıfırdan model kuruluyor");
-  const tk = sayfa.slice(sayfa.indexOf('document.addEventListener("pointerdown"'), sayfa.indexOf("// ---- Göz/yüz profili"));
-  assert.match(tk, /const ogrenir = !dogrula \|\| \(\(dogrula === "kontrol" \|\| dogrula === "beyaz_kontrol"\) && ADIM_OGRET\);/, "beyaz ölçüm tıklaması hemen öğretiliyor");
-  assert.match(tk, /if \(dogrula === "beyaz_once"\) BEYAZ_BEKLEYEN\.push/, "beyaz düzeltme tıklaması saklanmıyor");
-  assert.match(sayfa, /if \(guide\.bitince\) \{ const f = guide\.bitince; guide = null; f\(\); return; \}/, "tıklamalı tur bitince sürmüyor");
+  for (const a of ["async function beyazTur", "async function tonaGec", "DERS_TON", "BEYAZ_SONUC", "beyaz_once", "beyaz_kontrol", "tiklamaTuru", "guide.bitince"])
+    assert.ok(!sayfa.includes(a), `bakış testinde beyaz bölümden kalan: ${a}`);
+  assert.match(sayfa, /const ogrenir = !dogrula \|\| \(dogrula === "kontrol" && ADIM_OGRET\);/, "kontrol tıklaması öğretim kuralı değişti");
+  assert.match(fs.readFileSync(new URL("../static/student.html", import.meta.url), "utf8"), /<html lang="tr" data-tema="koyu">/, "öğrenci sayfası koyu temaya sabit değil");
+  assert.match(fs.readFileSync(new URL("../static/style.css", import.meta.url), "utf8"), /html\[data-tema="koyu"\] \{[^}]*--bg: #0f1216/, "koyu tema değişkenleri yok");
+  assert.doesNotMatch(ogr, /dn_isik_ref_|&ton=/, "öğrenci sayfası beyaz tura bağlı ışık referansı/ton kullanıyor");
 }
-assert.match(ton, /visibility = "hidden"/, "ton beklemesinden sonra kutu gizlenmiyor");
 // 09.12: konum düzeltmesi öğrenci "Başla"ya basmadan nokta göstermez; makul olmayan ölçek uygulanmaz
 const kd = ogr.slice(ogr.indexOf("async function konumDuzelt"), ogr.indexOf("async function dersSonuKontrolu"));
 assert.ok(kd.indexOf("BO.sonKart(") > 0 && kd.indexOf("BO.sonKart(") < kd.indexOf("BO.kontrol("), "konum düzeltmesi tıklamadan başlıyor");
 assert.match(kd, /if \(basla !== true\) \{ OG\?\.ekle\("konumAtlandi"[^\n]*return; \}/, "yanıt yoksa atlanmıyor");
 assert.match(kd, /KD\.makul\(o, innerWidth, innerHeight\)/, "ölçek makul mü bakılmıyor");
-// 09.12: yalnız bakılan noktalarda (guide.bakarak: baş turu, koyu-beyaz turu) tıklama ne yazı çıkarır ne öğretilir
+// 09.12: yalnız bakılan noktalarda (guide.bakarak: baş turu, hareketli nokta) tıklama ne yazı çıkarır ne öğretilir
 const tik = sayfa.slice(sayfa.indexOf('document.addEventListener("pointerdown"'), sayfa.indexOf("const tgt = guide ?"));
 assert.match(tik, /guide\?\.bakarak/, "yalnız bakılan adımda tıklama engellenmiyor");
-// 09.12: koyu-beyaz geçişi yumuşak (ani değil)
-const tonF = sayfa.slice(sayfa.indexOf("function ekranTonu"), sayfa.indexOf("function ekranTonu") + 600);
-assert.match(tonF, /transition/, "ekran tonu geçişi ani");
 // 09.12: içi boş talimat kutusu hiçbir adımda görünmez (ekranın sol üst çeyreğinde boş sarı kutu kalıyordu)
 assert.match(sayfa, /#guide:has\(> ?#gTxt:empty\) ?\{[^}]*display: ?none !important/, "boş talimat kutusu gizlenmiyor");
-// 09.12: ton geçişi uyarısı verilen yerde (2. sürüm: beyaz uyarısı ekranın ortasında, yukarıda sınanır)
-assert.match(ton, /async function tonaGec\(renk, metin, gecis = false, q = null\)/, "tonaGec nokta almıyor");
 // 09.12: kamera konumu sorusu (zorunlu, kameraya göre hatırlanır) ve kayıtlara girişi
 assert.match(sayfa, /id="ayarKamYer"/, "kamera konumu sorusu yok");
 assert.match(sayfa, /id="ayarKamTur"/, "kamera türü sorusu yok");
@@ -62,15 +48,15 @@ assert.match(sayfa, /katilimci: \{ gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kamera
 assert.match(sayfa, /gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kameraYeri: KAMERA_YERI, n: KARE/, "kamera konumu kare başlığına girmiyor");
 assert.match(sayfa, /gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kameraYeri: KAMERA_YERI, zoom:/, "kamera konumu derse aktarılmıyor");
 assert.match(sayfa, /dn_kamera_yeri_/, "kamera konumu hatırlanmıyor");
-// 09.12: hareketli hedef: kontrol noktalarından sonra, koyu-beyazdan önce; yalnız bakış (tıklama yok sayılır); kayda girer
+// 09.12: hareketli hedef: kontrol noktalarından sonra; yalnız bakış (tıklama yok sayılır); kayda girer
 assert.match(sayfa, /<script src="\/izleme_yol\.js"><\/script>/, "izleme_yol.js yüklenmiyor");
-assert.match(sayfa, /if \(kayit && bakarakTamam\) \{ await hareketliHedef\(\); await beyazTur\(\); \}/, "izleme sırası yanlış");
+assert.match(sayfa, /if \(kayit && bakarakTamam\) await hareketliHedef\(\);/, "izleme sırası yanlış");
 const izF = sayfa.slice(sayfa.indexOf("async function hareketliHedef"), sayfa.indexOf("async function hareketliHedef") + 3500);
 assert.match(izF, /bakarak: true/, "izlemede tıklama yok sayılmıyor");
 assert.match(izF, /glFazBasla\("izleme"\)/, "izleme aşaması kaydedilmiyor");
 assert.match(izF, /t0Ep/, "izleme başlangıç anı kaydedilmiyor");
 assert.match(sayfa, /FAZ_TEK: \[[^\]]*"izleme"/, "izlemede RealEye öznitelikleri hesaplanmıyor");
-assert.match(sayfa, /beyazTur: BEYAZ_SONUC, izleme: IZLEME_SONUC/, "izleme sonucu test kaydına girmiyor");
+assert.match(sayfa, /tiklamaOz: tiklamaOz, izleme: IZLEME_SONUC/, "izleme sonucu test kaydına girmiyor");
 // 09.12: ders: kamera konumu ders kaydı başlığında; tıklamadan sonraki 0,5 sn her karede büyük göz kesiti
 {
   const ogr = fs.readFileSync(new URL("../static/student.js", import.meta.url), "utf8");
@@ -81,8 +67,6 @@ assert.match(sayfa, /beyazTur: BEYAZ_SONUC, izleme: IZLEME_SONUC/, "izleme sonuc
 // 09.12: kart düğmesi hiçbir çağrıda "undefined" yazmaz; hareketli nokta kartı düğme yazısı verir
 assert.match(sayfa, /function hazirKarti\(baslik, metin, dugme = "Başla"\)/, "kart düğmesinin varsayılan yazısı yok");
 assert.match(sayfa, /hazirKarti\(`🎯 Hareketli nokta \(\$\{S\} sn\)`, `[^`]+`, "Başla"\)/, "hareketli nokta kartı düğme yazısı vermiyor");
-// 09.12: ton geçişinde önceki noktanın sarı halkası ve etiketi kalmaz (uyarı sol üstte, eski nokta sağ altta kalıyordu)
-assert.match(ton, /async function tonaGec[^\n]*\n  document\.querySelectorAll\("\.tgt"\)\.forEach\(\(n\) => n\.remove\(\)\); noktaEtiketSil\(\);/, "ton geçişinde eski nokta kalıyor");
 // 09.12 (WTD2SE incelemesi): ölçüm gönderilmeyen sürede (bakış testi, duraklatma) biriken bakış noktaları ve ham pencere atılır;
 // işlenen kare/sn tabanı sıfırlanır (yoksa testten sonraki ilk örneğe 20 sn önceki noktalar giriyordu)
 {
@@ -110,3 +94,14 @@ assert.match(ton, /async function tonaGec[^\n]*\n  document\.querySelectorAll\("
   assert.match(fs.readFileSync(new URL("../static/analyzer.js", import.meta.url), "utf8"), /s\.basTasma = !!det && \(dy > 0 \|\| dp > 0\);/);
 }
 console.log("sayfa_sira: tamam");
+// 09.12: küçük ekranda (Mac, araç çubuklu tam ekran ~1470×835) kartların altı kesiliyordu ("Kalibrasyona geç" erişilemiyordu):
+// tam sayfa kartlar kaydırılabilir, sığarsa ortada; başlangıç kartı ekran boyunu aşmaz; kamera önizlemesi ekran boyuna göre küçülür
+{
+  assert.match(sayfa, /\.kaydirKart \{[^}]*overflow-y: auto/, "kaydırılabilir kart stili yok");
+  assert.match(sayfa, /\.kaydirKart > :first-child \{[^}]*margin-top: auto/, "kart sığınca ortalanmıyor");
+  assert.match(sayfa, /\.kaydirKart > :last-child \{[^}]*margin-bottom: auto/, "kart sığınca ortalanmıyor");
+  assert.equal((sayfa.match(/\.className = "kaydirKart"/g) || []).length, 3, "hazır kartı, kamera ayarı ve başla kartı kaydırılabilir değil");
+  assert.match(sayfa, /#startCard \{[^}]*max-height: calc\(100vh - 16px\)[^}]*overflow: auto/s, "başlangıç kartı ekranı aşabiliyor");
+  assert.match(sayfa, /id="ayarCv"[^>]*width:min\(640px,92vw,64vh\)/, "kamera önizlemesi ekran boyuna göre küçülmüyor");
+}
+console.log("sayfa_sira: küçük ekran tamam");
