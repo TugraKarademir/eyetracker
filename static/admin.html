@@ -20,6 +20,14 @@
   td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
   tr.click { cursor: pointer; } tr.click:hover td { background: var(--surface-2); }
   .tbl { overflow-x: auto; }
+  /* 09.12: cihazlar sayfası ekranı kaplar; ilk iki sütun yatay kaydırmada sabit */
+  .wrap.genis { max-width: none; }
+  .cih-tbl th, .cih-tbl td { white-space: nowrap; }
+  .cih-tbl th:nth-child(-n+2), .cih-tbl td:nth-child(-n+2) { position: sticky; background: var(--kart, #fff); z-index: 1; }
+  .cih-tbl th:nth-child(1), .cih-tbl td:nth-child(1) { left: 0; }
+  .cih-tbl th:nth-child(2), .cih-tbl td:nth-child(2) { left: var(--cih-s1, 120px); }
+  th[data-ok]::after { content: attr(data-ok); }
+  .sayfala { display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px 4px 0; }
   .n { color: var(--muted); font-size: 11px; font-weight: 500; margin-left: 4px; white-space: nowrap; }
   .yok { color: var(--muted); font-style: italic; font-size: 13px; }
   .kind { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 99px; color: #fff; background: var(--c); white-space: nowrap; }

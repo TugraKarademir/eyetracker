@@ -443,3 +443,57 @@ class YeniVeriTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CihazDetayTest(unittest.TestCase):
+    """09.12: cihazlar sayfası için ayrıntılı cihaz alanları; ölçülen kamera fps'i bakış testi dosyasından (kaynak belirtilir)."""
+
+    def test_detay_kurulumdan_ve_testten(self):
+        import tempfile, os
+        kur = {"uzaklikCm": 48, "gecikmeMs": 20, "cihazTam": {
+            "ekran": {"width": 2560, "height": 1440, "availWidth": 2560, "availHeight": 1392, "dpr": 1, "colorDepth": 24,
+                      "tamEkran": True, "innerW": 2560, "innerH": 1440},
+            "bellek": {"jsHeapLimitMB": 4192}, "gpu": {"webgl2": True, "webgpu": True, "webgpuAdapter": {"architecture": "maxwell"}},
+            "kamera": {"yetenek": {"maxWidth": 1920, "maxHeight": 1080, "maxFrameRate": 30}, "videoGirisSayisi": 1},
+            "ag": {"effectiveType": "4g", "downlinkMbps": 10, "rttMs": 50},
+            "diger": {"dil": "tr-TR", "saatDilimi": "Europe/Istanbul", "dokunmatikNokta": 0}}}
+        with tempfile.TemporaryDirectory() as td:
+            ad = "20261209_112637_XQNFSM_989a89_x.json"
+            with open(os.path.join(td, ad), "w", encoding="utf-8") as f:
+                json.dump({"cihazOzet": {"kameraFpsOlculen": 29.9}, "katilimci": {"gozluk": "yok",
+                           "ekranBoyu": {"yontem": "kart", "inc": 27, "kartInc": 27.5}}}, f)
+            bc = yonetim.bakis_cihaz(td, ad)
+            self.assertEqual(bc["kameraFpsOlculen"], 29.9)
+            d = yonetim.cihaz_detay(kur, bc)
+            self.assertIsNone(yonetim.bakis_cihaz(td, "../disari.json"))
+        self.assertEqual(d["ekran"], "2560×1440")
+        self.assertEqual(d["ekranKullanilabilir"], "2560×1392")
+        self.assertEqual(d["kameraMaks"], "1920×1080 @30")
+        self.assertEqual(d["agTuru"], "4g")
+        self.assertEqual(d["webgpuMimari"], "maxwell")
+        self.assertEqual(d["uzaklikCm"], 48)
+        self.assertEqual(d["gozluk"], "yok")
+        self.assertEqual(d["ekranInc"], 27.5)
+        self.assertEqual(d["kameraFpsOlculen"], 29.9)
+        self.assertEqual(d["kameraFpsKaynak"], "bakış testi")
+
+    def test_detay_veri_yoksa_none(self):
+        d = yonetim.cihaz_detay(None, None)
+        self.assertTrue(all(v is None for v in d.values()))
+        self.assertEqual(set(d), set(yonetim.CIHAZ_DETAY_ALAN))
+
+
+class DerslerSayilarTest(unittest.TestCase):
+    """09.12: ders listesinde kamerayı açan ve bakış testini bitiren öğrenci sayısı."""
+
+    def test_kamerali_ve_bakis_bitti(self):
+        from kayit import kurulum_ekle, bakis_testi_yaz
+        con, _, _ = kur()
+        r = yonetim.dersler(con)[0]
+        self.assertEqual((r["n_kamerali"], r["n_bakis_bitti"]), (0, 0))
+        kurulum_ekle(con, "D1", "s1", 105, {"kamera": "1920x1080"})
+        kurulum_ekle(con, "D1", "s1", 106, {"kamera": "1920x1080"})
+        bakis_testi_yaz(con, "D1", "s1", 107, "a.json", "bitti", 120.0, "karmaH")
+        bakis_testi_yaz(con, "D1", "s2", 108, "b.json", "suruyor")
+        r = yonetim.dersler(con)[0]
+        self.assertEqual((r["n_kamerali"], r["n_bakis_bitti"]), (1, 1))

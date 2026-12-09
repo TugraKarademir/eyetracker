@@ -475,6 +475,53 @@ function metinIndir(metin, ad) {
   a.download = ad; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+// 09.12: ortak tablo düzeni (dersler, ders sayfası, kalibrasyon): başlığa tıklayınca sıralama, TABLO_N satırlık sayfalar.
+// Sıralama değeri hücrenin data-v'si (tarih gibi) ya da metnin başındaki sayı, yoksa metin; "veri yok"/"—" her zaman sonda.
+// class="ek" satırlar (açılan ayrıntı) bir önceki satıra bağlıdır, onunla birlikte taşınır. Durum sayfa yeniden çizilince korunur.
+const TABLO_N = 50, TABLO_DURUM = {};
+function hucreDeger(td) {
+  const v = td.dataset ? td.dataset.v : undefined;
+  if (v != null && v !== "") { const n = Number(v); return Number.isFinite(n) ? n : v; }
+  const t = String(td.textContent || "").trim();
+  if (!t || t === "—" || /^(veri yok|hesaplan|seçilmedi|gösterilmedi|kodsuz)/.test(t)) return null;
+  const m = t.match(/^[%~≈]?\s*(-?\d+(?:[.,]\d+)?)/);
+  return m ? Number(m[1].replace(",", ".")) : t;
+}
+function degerKarsilastir(a, b, yon) {
+  if (a == null && b == null) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  if (typeof a === "number" && typeof b === "number") return (a - b) * yon;
+  return String(a).localeCompare(String(b), "tr", { numeric: true }) * yon;
+}
+function tabloDuzen(tbl, ad) {
+  if (!tbl || !tbl.rows.length) return;
+  const D = (TABLO_DURUM[ad] ||= { s: null, yon: 1, sayfa: 0 });
+  const bas = tbl.rows[0], th = [...bas.cells], gruplar = [];
+  for (const r of [...tbl.rows].slice(1)) {
+    if (r.classList.contains("ek") && gruplar.length) gruplar[gruplar.length - 1].push(r); else gruplar.push([r]);
+  }
+  if (gruplar.length === 1 && gruplar[0][0].cells.length === 1) return;   // tek "kayıt yok" satırı
+  const kont = document.createElement("div");
+  kont.className = "sayfala";
+  (tbl.closest(".tbl") || tbl).after(kont);
+  const ciz = () => {
+    const G = gruplar.slice();
+    if (D.s != null) G.sort((x, y) => degerKarsilastir(x[0].cells[D.s] ? hucreDeger(x[0].cells[D.s]) : null, y[0].cells[D.s] ? hucreDeger(y[0].cells[D.s]) : null, D.yon));
+    const n = Math.max(1, Math.ceil(G.length / TABLO_N));
+    D.sayfa = Math.min(Math.max(D.sayfa, 0), n - 1);
+    const govde = bas.parentNode;
+    G.forEach((g, i) => { const gor = i >= D.sayfa * TABLO_N && i < (D.sayfa + 1) * TABLO_N; for (const r of g) { r.style.display = gor ? "" : "none"; govde.appendChild(r); } });
+    th.forEach((h, i) => (h.dataset.ok = D.s === i ? (D.yon > 0 ? " ▲" : " ▼") : ""));
+    kont.innerHTML = n > 1 ? `<button class="btn sm" data-sf="-1" ${D.sayfa ? "" : "disabled"}>‹ Önceki</button>
+      <span class="muted small">Sayfa ${D.sayfa + 1} / ${n} · ${D.sayfa * TABLO_N + 1}–${Math.min(G.length, (D.sayfa + 1) * TABLO_N)} / ${G.length} satır</span>
+      <button class="btn sm" data-sf="1" ${D.sayfa < n - 1 ? "" : "disabled"}>Sonraki ›</button>` : `<span class="muted small">${G.length} satır</span>`;
+    kont.querySelectorAll("[data-sf]").forEach((b) => (b.onclick = () => { D.sayfa += +b.dataset.sf; ciz(); }));
+  };
+  th.forEach((h, i) => { h.style.cursor = "pointer"; if (!h.title) h.title = "Sırala"; h.onclick = () => { D.yon = D.s === i ? -D.yon : 1; D.s = i; D.sayfa = 0; ciz(); }; });
+  ciz();
+}
+
 const FILTRE = { ara: "", bas: "", bit: "", tur: "", ogretmen: "" };
 async function viewDersler(_p, live) {
   const q = new URLSearchParams();
@@ -500,15 +547,19 @@ async function viewDersler(_p, live) {
         <option value="yz">YZ materyali olan</option><option value="ikisi">İkisi de olan</option></select></div>
       <div class="row"><button class="btn primary">Uygula</button><button class="btn" type="button" id="fSifir">Temizle</button></div>
     </form>
-    <div class="card"><div class="tbl"><table>
-      <tr><th>Tarih</th><th>Ders</th><th>Öğretmen</th><th>Konu</th><th>Süre</th><th>Öğrenci</th><th>Materyal</th><th>Ort. dikkat</th><th>Kalibreli örnek</th></tr>
+    <div class="card"><div class="tbl"><table id="dersTbl">
+      <tr><th>Tarih</th><th>Bitiş</th><th>Ders</th><th>Öğretmen</th><th>Konu</th><th>Süre</th><th>Öğrenci</th>
+        <th title="Kamerasını açan (kurulum kaydı gönderen) öğrenci">Kamera açan</th><th title="Bakış testini bitiren öğrenci">Bakış testi biten</th>
+        <th>Materyal</th><th>Ort. dikkat</th><th>Kalibreli örnek</th></tr>
       ${goster.map((d) => `<tr class="click" data-code="${esc(d.code)}">
-        <td class="num">${tarih(d.created)}</td>
+        <td class="num" data-v="${d.created ?? ""}">${tarih(d.created)}</td>
+        <td class="num" data-v="${d.ended ?? ""}">${d.ended != null ? tarih(d.ended) : '<span class="yok">bitiş kaydı yok</span>'}</td>
         <td><b>${esc(d.name || "—")}</b> <span class="muted small">${esc(d.code)}</span>${d.bitmedi ? ' <span class="pill" title="Bitiş kaydı yok; süre son örneğe göre">bitmedi</span>' : ""}</td>
         <td>${d.teacher_name ? esc(d.teacher_name) : '<span class="yok">seçilmedi</span>'}</td>
         <td>${esc(d.topic || "—")}</td>
         <td class="num">${val(d.sure_dk, (v) => fix1(v) + " dk")}</td>
         <td class="num">${d.n_ogrenci}</td>
+        <td class="num">${d.n_kamerali ?? YOK}</td><td class="num">${d.n_bakis_bitti ?? YOK}</td>
         <td class="num">${d.n_materyal} <span class="muted small">(<span style="color:${KIND.insan.color}">İnsan ${d.n_insan}</span> / <span style="color:${KIND.yz.color}">YZ ${d.n_yz}</span>)</span></td>
         <td class="num" style="color:${levelColor(d.ort_dikkat)}">${ol(d.ort_dikkat, d.n_ogrenci, fix1, "öğr.")}</td>
         <td class="num" title="Bakışı iyi kalibreli 2 sn örneklerinin tüm örneklere oranı">${ol(d.kalibreli_pct, d.n_ogrenci, pctF, "öğr.")}</td></tr>`).join("")}
@@ -524,6 +575,7 @@ async function viewDersler(_p, live) {
   };
   $("#fSifir").onclick = () => { Object.assign(FILTRE, { ara: "", bas: "", bit: "", tur: "", ogretmen: "" }); route(); };
   APP.querySelectorAll("tr[data-code]").forEach((tr) => (tr.onclick = () => (location.hash = "#ders/" + enc(tr.dataset.code))));
+  tabloDuzen(APP.querySelector("#dersTbl"), "dersler");
 }
 
 // ---------------------------------------------------------------- görünüm 2: ders
@@ -558,7 +610,7 @@ async function viewDers([code], live) {
       <div class="legend" style="margin-top:6px">Duygu şeridi: ${Object.values(EMO).map((e) => `<span style="--c:${e.color}">${e.label}</span>`).join("")}</div>
       ${d.zaman.length ? "" : '<div class="note">Bu derste örnek yok (çizgiler: veri yok).</div>'}
     </div>
-    <div class="card"><h3>Materyaller</h3><div class="tbl"><table>
+    <div class="card"><h3>Materyaller</h3><div class="tbl"><table id="matTbl">
       <tr><th>Tür</th><th>Materyal</th><th>Ekranda</th><th title="Kalibreli öğrencilerin bakışının materyal bölgesindeki payı">Materyale bakma</th><th>Ort. dikkat</th><th>Baskın duygu</th>
         <th title="I-VT (GL.ivt), tam ekran bakıştan; derece dönüşümü tahmin">Fiksasyon (I-VT parçası, tahmin)</th><th>Isı haritası</th></tr>
       ${d.materyaller.map((m) => `<tr class="click" data-mat="${m.id}">
@@ -573,7 +625,7 @@ async function viewDers([code], live) {
     ${d.materyaller.length ? "" : '<div class="muted" style="padding:10px 4px">Bu derste materyal tanımlanmamış.</div>'}
     <div class="note">Materyale bakma ve ısı haritası yalnız iyi kalibreli öğrencilerden (materyale bakma n = ortalamaya en az bir örnekle katılan öğrenci). Fiksasyon: sayı · ortalama süre,
       tam ekran bakış örneklerinden I-VT (30°/s, 80–400 ms); piksel→derece dönüşümü tahmindir, konum materyal üzerine eşlenmez. ${FIKS_PARCA}<span id="pYok"></span></div></div>
-    <div class="card"><h3>Öğrenciler</h3><div class="tbl"><table>
+    <div class="card"><h3>Öğrenciler</h3><div class="tbl"><table id="ogrTbl">
       <tr><th>Öğrenci</th><th>Kod</th><th>Kalite</th><th>Son kal. hatası</th><th>Kamerada</th><th>Kalibreli</th><th>Örnekleme</th>
         <th>Ort. dikkat</th><th>Baskın duygu</th><th>Materyale bakma</th><th>✋</th><th>Sohbet</th>
         <th>KVKK onayı</th><th>Bakış testi</th><th>GazeLab doğruluğu</th><th>Aktarılan model</th><th>Cihaz</th></tr>
@@ -607,6 +659,8 @@ async function viewDers([code], live) {
   zamanIpucu(tl, ad);
   APP.querySelectorAll("tr[data-mat]").forEach((tr) => (tr.onclick = (e) => { if (e.target.tagName !== "A") location.hash = `#materyal/${enc(L.code)}/${tr.dataset.mat}`; }));
   APP.querySelectorAll("tr[data-sid]").forEach((tr) => (tr.onclick = () => (location.hash = `#ogrenci/${enc(L.code)}/${enc(tr.dataset.sid)}`)));
+  tabloDuzen(APP.querySelector("#matTbl"), "ders_mat");
+  tabloDuzen(APP.querySelector("#ogrTbl"), "ders_ogr");
 
   // ham örneklerden ek ölçüler (öğrenci materyale bakma %, materyal fiksasyonları): sayfa açıldıktan sonra
   const hata = (sel) => APP.querySelectorAll(sel).forEach((c) => (c.innerHTML = '<span class="yok">hesaplanamadı</span>'));
@@ -1263,20 +1317,20 @@ async function viewKalibrasyon(_p, live) {
       </div>
       <div class="note">Veri paketi: <code>dersler.db</code> (dersler, öğretmenler, 2 sn örnekler, tam sayfa bakış izi, kurulumlar, ders kalibrasyonları), <code>gazelab.db</code> (bakış testi oturumları ve yöntem ölçüleri) ve bakış testinin ham günlükleri (tıklama başına kareler, öznitelikler). CSV'ler yalnız bakış testi verisidir.</div></div>
     <div class="card"><h3>Yöntem karşılaştırması <span class="muted small">(${testler.length} bakış testi, ${tamam} tamamlanan)</span></h3>
-      <div class="tbl"><table><tr><th>Yöntem</th><th>GazeLab doğruluk (medyan)</th><th>Kontrol hatası (medyan)</th><th>Kontrol ≤150 px (ort.)</th><th>En iyi GazeLab</th><th>Ders sayfasına aktarıldı</th></tr>
+      <div class="tbl"><table id="yontTbl"><tr><th>Yöntem</th><th>GazeLab doğruluk (medyan)</th><th>Kontrol hatası (medyan)</th><th>Kontrol ≤150 px (ort.)</th><th>En iyi GazeLab</th><th>Ders sayfasına aktarıldı</th></tr>
       ${yont.map((o) => `<tr><td><b>${esc(o.ad || o.kod)}</b> <span class="muted small">${esc(o.kod)}</span></td><td class="num">${px(o.glM)}${nTag(o.n, "oturum")}</td><td class="num">${px(o.kmM)}</td>
         <td class="num">${o.k150O == null ? YOK : "%" + Math.round(o.k150O)}</td><td class="num">${o.en}</td><td class="num">${o.akt}</td></tr>`).join("") || `<tr><td colspan="6" class="yok">Bakış testi yok</td></tr>`}
       </table></div>
       <div class="note">GazeLab doğruluğu: tıklamasız doğrulama noktalarında, nokta öğretilmeden önce ölçülen hata. Kontrol: öğretilmeden ölçülen yeni tıklama noktaları. Satırlar GazeLab medyanına göre sıralı.</div></div>
-    <div class="card"><h3>Bakış testi oturumları</h3><div class="tbl"><table>
+    <div class="card"><h3>Bakış testi oturumları</h3><div class="tbl"><table id="oturumTbl">
       <tr><th>Tarih</th><th>Durum</th><th>Ekran</th><th>Kamera · yakınlaştırma</th><th>Uzaklık</th><th>En iyi GazeLab</th><th>Aktarılan model</th><th>Ham kayıt</th></tr>
       ${testler.map((s) => `<tr class="click" data-s="${esc(s.id)}">
-        <td class="num">${tarih(s.created)}</td><td>${s.status === "completed" ? "tamamlandı" : s.status ? esc(s.status) : YOK}</td>
+        <td class="num" data-v="${s.created ?? ""}">${tarih(s.created)}</td><td>${s.status === "completed" ? "tamamlandı" : s.status ? esc(s.status) : YOK}</td>
         <td class="num">${s.ekran ? esc(s.ekran) : YOK}</td><td class="num">${s.kamera ? esc(s.kamera) : YOK}${s.zoom ? ` · ${s.zoom}×` : ""}</td><td class="num">${s.uzaklik ? s.uzaklik + " cm" : YOK}</td>
         <td>${s.en_iyi ? `${esc(s.en_iyi.ad)} <b>${Math.round(s.en_iyi.gl)} px</b>` : YOK}</td>
         <td>${s.aktarim ? `${esc(s.aktarim.ad || s.aktarim.kod)}<div class="muted small">${esc(s.aktarim.gerekce || "")}</div>` : YOK}</td>
         <td>${s.dosya ? `<button class="btn sm" data-dosya="${esc(s.dosya)}">JSON</button>` : "—"}</td></tr>
-        ${KAL.acik === s.id ? `<tr><td colspan="8" style="background:var(--surface-2)"><table>
+        ${KAL.acik === s.id ? `<tr class="ek"><td colspan="8" style="background:var(--surface-2)"><table>
           <tr><th>Yöntem</th><th>GL doğruluk</th><th>GL kesinlik</th><th>GL düzeltmeli</th><th>Kontrol medyan</th><th>Kontrol ≤150</th><th>3×3</th><th>Hz</th></tr>
           ${[...s.yontemler].sort((a, b) => (a.gl_accuracy_px ?? 1e9) - (b.gl_accuracy_px ?? 1e9)).map((y) => `<tr><td>${esc(y.label || y.method)}</td><td class="num">${px(y.gl_accuracy_px)}</td><td class="num">${px(y.gl_precision_px)}</td>
             <td class="num">${px(y.gl_corrected_px)}</td><td class="num">${px(y.control_median_px)}</td><td class="num">${y.control_hit150_pct == null ? YOK : "%" + Math.round(y.control_hit150_pct)}</td>
@@ -1285,10 +1339,10 @@ async function viewKalibrasyon(_p, live) {
     </table></div><div class="note">Satıra tıklayınca yöntem ayrıntısı açılır.</div></div>
     <div class="card"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h3 style="margin:0">Ders sayfası kalibrasyonları (${kalib.length})</h3>
       <select id="kalOgr" style="width:auto"><option value="">Bütün öğretmenler</option>${ogretmenler.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></div>
-      <div class="tbl"><table>
+      <div class="tbl"><table id="kalibTbl">
       <tr><th>Tarih</th><th>Öğretmen</th><th>Ders</th><th>Öğrenci</th><th>Model</th><th>Hata</th><th>3×3</th><th>GazeLab</th><th>Kamera · yakınlaştırma</th><th>Ekran · pencere</th><th>Uzaklık</th></tr>
       ${kalib.map((k) => `<tr class="click" data-ogr="${esc(k.code)}/${esc(k.sid)}">
-        <td class="num">${tarih(k.t)}</td><td>${k.ogretmen ? esc(k.ogretmen) : '<span class="yok">seçilmedi</span>'}</td>
+        <td class="num" data-v="${k.t ?? ""}">${tarih(k.t)}</td><td>${k.ogretmen ? esc(k.ogretmen) : '<span class="yok">seçilmedi</span>'}</td>
         <td>${esc(k.ders || "—")} <span class="muted small">${esc(k.code)}</span></td>
         <td>${esc(GIZLE ? k.pcode || "kodsuz" : k.ogrenci || "—")}</td>
         <td>${esc(k.model)}${k.gerekce ? `<div class="muted small">${esc(k.gerekce)}</div>` : ""}</td>
@@ -1303,11 +1357,20 @@ async function viewKalibrasyon(_p, live) {
   APP.querySelectorAll("[data-dosya]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); indir("bakis_dosya?ad=" + enc(b.dataset.dosya), b.dataset.dosya); }));
   APP.querySelectorAll("tr[data-s]").forEach((tr) => (tr.onclick = () => { KAL.acik = KAL.acik === tr.dataset.s ? null : tr.dataset.s; route(); }));
   APP.querySelectorAll("tr[data-ogr]").forEach((tr) => (tr.onclick = () => (location.hash = "#ogrenci/" + tr.dataset.ogr.split("/").map(enc).join("/"))));
+  tabloDuzen(APP.querySelector("#yontTbl"), "kal_yont");
+  tabloDuzen(APP.querySelector("#oturumTbl"), "kal_oturum");
+  tabloDuzen(APP.querySelector("#kalibTbl"), "kal_ders");
 }
 
 // ---------------------------------------------------------------- yönlendirme
 // karma: #<rota>/<parametreler…>; parametreler URL-kodlu. Ders kodu içeren rotalar: ilk parametre = ders kodu.
-const CIH = { sirala: "ders", ters: false };
+// sirala null (açılış): en yeni ders üstte (dersler listesinin sırası), ders içinde kamerayı açmamış (cihaz yok) öğrenci en altta, sonra cihazsız dersler
+const CIH = { sirala: null, ters: false };
+function cihazVarsayilanSira(a, b) {
+  const ay = a.cihaz ? 0 : 1, by = b.cihaz ? 0 : 1;
+  const dersBos = (r) => (r.dersCihazsiz ? 1 : 0);
+  return dersBos(a) - dersBos(b) || a.dersSira - b.dersSira || ay - by;
+}
 const CIH_SUTUN = [
   ["ders", "Ders", (r) => r.ders || r.code],
   ["ogrenci", "Öğrenci", (r) => r.ogrenci],
@@ -1321,9 +1384,42 @@ const CIH_SUTUN = [
   ["fpsOlc", "Ölçülen fps", (r) => r.cihaz?.kameraFpsOlculen],
   ["isl", "İşlenen fps", (r) => r.cihaz?.islemeFps],
   ["bakis", "Bakış testi", (r) => (r.bakis ? BAKIS_AD[r.bakis.durum] || r.bakis.durum : null)],
-  ["gl", "GL px", (r) => r.bakis?.gl_acc],
+  ["gl", "GazeLab hatası (px)", (r) => r.bakis?.gl_acc],
   ["model", "Aktarılan model", (r) => r.bakis?.model],
+  // 09.12: ayrıntı (yonetim.CIHAZ_DETAY_ALAN): kurulumun cihazTam'ı + son biten bakış testi
+  ["delegate", "MediaPipe", (r) => r.cihaz?.delegate],
+  ["isci", "Yüz bulucu işçide", (r) => evetHayir(r.cihaz?.isci)],
+  ["isciGec", "İşçi gecikmesi ms", (r) => r.cihazDetay?.isciGecikmeMs],
+  ["ekran", "Ekran", (r) => r.cihazDetay?.ekran],
+  ["ekranKul", "Kullanılabilir ekran", (r) => r.cihazDetay?.ekranKullanilabilir],
+  ["pencere", "Tarayıcı alanı", (r) => r.cihazDetay?.pencere],
+  ["dpr", "Piksel oranı", (r) => r.cihazDetay?.dpr],
+  ["renk", "Renk derinliği", (r) => r.cihazDetay?.renkDerinligi],
+  ["tamEkran", "Tam ekran", (r) => evetHayir(r.cihazDetay?.tamEkran)],
+  ["inc", "Ekran inç (ölçülen)", (r) => r.cihazDetay?.ekranInc],
+  ["gozluk", "Gözlük / lens", (r) => r.cihazDetay?.gozluk],
+  ["uzaklik", "Uzaklık cm", (r) => r.cihazDetay?.uzaklikCm],
+  ["kamMaks", "Kamera en yüksek", (r) => r.cihazDetay?.kameraMaks],
+  ["kamSay", "Kamera sayısı", (r) => r.cihazDetay?.videoGirisSayisi],
+  ["heap", "JS bellek sınırı MB", (r) => r.cihazDetay?.jsHeapMB],
+  ["webgl2", "WebGL2", (r) => evetHayir(r.cihazDetay?.webgl2)],
+  ["webgpu", "WebGPU", (r) => evetHayir(r.cihazDetay?.webgpu)],
+  ["gpuMimari", "GPU mimarisi", (r) => r.cihazDetay?.webgpuMimari],
+  ["gpuVendor", "GPU üretici", (r) => r.cihaz?.gpuVendor],
+  ["agTur", "Ağ türü", (r) => r.cihazDetay?.agTuru],
+  ["agHiz", "Ağ hızı Mbps", (r) => r.cihazDetay?.agHizMbps],
+  ["agRtt", "Ağ gecikmesi ms", (r) => r.cihazDetay?.agGecikmeMs],
+  ["dil", "Dil", (r) => r.cihazDetay?.dil],
+  ["saat", "Saat dilimi", (r) => r.cihazDetay?.saatDilimi],
+  ["dokun", "Dokunmatik nokta", (r) => r.cihazDetay?.dokunmatikNokta],
 ];
+const CIH_IPUCU = {
+  gl: "GazeLab doğrulamasında derse aktarılan modelin noktalardan ortalama uzaklığı (piksel). Küçük = iyi; 250 px altı geçer.",
+  fpsOlc: "Kameranın gerçekte ölçülen kare hızı (son biten bakış testinden).",
+  isl: "Yüz bulucunun saniyede işlediği kare.",
+};
+function evetHayir(v) { return v == null ? null : v ? "evet" : "hayır"; }
+const CIH_SAYFA = 50;   // sayfa başına satır
 async function viewCihazlar(_p, live) {
   const liste = await aapi("dersler");
   const sonuc = await Promise.allSettled(liste.map((l) => aapi(`ders?code=${enc(l.code)}`)));
@@ -1333,11 +1429,12 @@ async function viewCihazlar(_p, live) {
   const okunamadi = sonuc.length - dd.length;
   if (!live()) return;
   const satirlar = [];
-  for (const d of dd) {
-    const ad = adlar(d.ogrenciler);
-    for (const s of d.ogrenciler) satirlar.push({ ders: d.ders.name || d.ders.code, code: d.ders.code, sid: s.sid, ogrenci: ad(s.sid), cihaz: s.cihaz, bakis: s.bakis });
-  }
+  dd.forEach((d, dersSira) => {   // dersler listesi en yeniden eskiye gelir
+    const ad = adlar(d.ogrenciler), dersCihazsiz = !d.ogrenciler.some((s) => s.cihaz);
+    for (const s of d.ogrenciler) satirlar.push({ ders: d.ders.name || d.ders.code, code: d.ders.code, sid: s.sid, ogrenci: ad(s.sid), cihaz: s.cihaz, cihazDetay: s.cihazDetay, bakis: s.bakis, dersSira, dersCihazsiz });
+  });
   const sirali = () => {
+    if (!CIH.sirala) return satirlar.slice().sort(cihazVarsayilanSira);
     const f = CIH_SUTUN.find((c) => c[0] === CIH.sirala) || CIH_SUTUN[0], dir = CIH.ters ? -1 : 1;
     return satirlar.slice().sort((a, b) => {
       const x = f[2](a), y = f[2](b);
@@ -1348,16 +1445,29 @@ async function viewCihazlar(_p, live) {
     });
   };
   const hucre = (c, r) => { const v = c[2](r); return v == null ? YOK : esc(v); };
+  let sayfa = 0;
   const ciz = () => {
-    APP.innerHTML = `<div class="head"><h1>Cihazlar</h1><div class="muted small">${satirlar.length} öğrenci · ${dd.length} ders${okunamadi ? ` · <b>${okunamadi} ders okunamadı</b>` : ""} · değerler öğrencinin son kurulum kaydından
+    const tum = sirali(), sSay = Math.max(1, Math.ceil(tum.length / CIH_SAYFA));
+    sayfa = Math.min(Math.max(sayfa, 0), sSay - 1);
+    const gorunen = tum.slice(sayfa * CIH_SAYFA, (sayfa + 1) * CIH_SAYFA);
+    const sayfaHtml = sSay > 1 ? `<div class="sayfala"><button class="btn sm" data-sf="-1" ${sayfa ? "" : "disabled"}>‹ Önceki</button>
+        <span class="muted small">Sayfa ${sayfa + 1} / ${sSay} · ${sayfa * CIH_SAYFA + 1}–${sayfa * CIH_SAYFA + gorunen.length} / ${tum.length}</span>
+        <button class="btn sm" data-sf="1" ${sayfa < sSay - 1 ? "" : "disabled"}>Sonraki ›</button></div>` : "";
+    APP.innerHTML = `<div class="head"><h1>Cihazlar</h1><div class="muted small">${CIH.sirala ? "" : "en yeni ders üstte (sıralamak için başlığa tıklayın) · "}${satirlar.length} öğrenci · ${dd.length} ders${okunamadi ? ` · <b>${okunamadi} ders okunamadı</b>` : ""} · değerler öğrencinin son kurulum kaydından
         <button class="btn sm" id="cihCsv" style="margin-left:8px">CSV (cihazlar)</button></div></div>
-      <div class="card"><div class="tbl"><table>
-        <tr>${CIH_SUTUN.map((c) => `<th data-s="${c[0]}" style="cursor:pointer" title="Sırala">${c[1]}${CIH.sirala === c[0] ? (CIH.ters ? " ▼" : " ▲") : ""}</th>`).join("")}</tr>
-        ${sirali().map((r) => `<tr class="click" data-h="${esc(r.code)}/${esc(r.sid)}">${CIH_SUTUN.map((c) => `<td class="${/^(cekirdek|ram|fps|isl|gl)/.test(c[0]) ? "num" : ""}">${hucre(c, r)}</td>`).join("")}</tr>`).join("")}
-      </table></div>${satirlar.length ? "" : '<div class="muted" style="padding:10px 4px">Kayıtlı öğrenci yok.</div>'}
+      <div class="card">${sayfaHtml}<div class="tbl"><table class="cih-tbl">
+        <tr>${CIH_SUTUN.map((c) => `<th data-s="${c[0]}" style="cursor:pointer" title="${esc(CIH_IPUCU[c[0]] || "Sırala")}">${c[1]}${CIH.sirala === c[0] ? (CIH.ters ? " ▼" : " ▲") : ""}</th>`).join("")}</tr>
+        ${gorunen.map((r) => `<tr class="click" data-h="${esc(r.code)}/${esc(r.sid)}">${CIH_SUTUN.map((c) => `<td class="${/^(cekirdek|ram|fps|isl|gl)/.test(c[0]) ? "num" : ""}">${hucre(c, r)}</td>`).join("")}</tr>`).join("")}
+      </table></div>${sayfaHtml}${satirlar.length ? "" : '<div class="muted" style="padding:10px 4px">Kayıtlı öğrenci yok.</div>'}
       <div class="note">Ayar fps: kameraya istenen/ayarlanan değer (getSettings). Ölçülen fps: kamera karelerinin gerçekte ölçülen hızı (kayıtta yoksa "veri yok").
+        Ölçülen fps ders kurulumunda ölçülmez; öğrencinin son biten bakış testinden alınır.
+        GazeLab hatası (px): bakış testinin GazeLab doğrulamasında, derse aktarılan modelin noktalardan ortalama uzaklığı (küçük = iyi; 250 px altı geçer).
+        Ekran inç, gözlük: bakış testinde ölçülen/sorulan. Diğer ayrıntılar öğrencinin son kurulum kaydından.
         İşlenen fps: yüz bulucunun işlediği kare hızı. RAM tarayıcı tarafından en çok 8 GB'a yuvarlanır; işlemci modeli tarayıcıdan alınamaz. "veri yok": kayıtta bu değer bulunmuyor.</div></div>`;
-    APP.querySelectorAll("th[data-s]").forEach((th) => (th.onclick = () => { CIH.ters = CIH.sirala === th.dataset.s ? !CIH.ters : false; CIH.sirala = th.dataset.s; ciz(); }));
+    APP.querySelectorAll("th[data-s]").forEach((th) => (th.onclick = () => { CIH.ters = CIH.sirala === th.dataset.s ? !CIH.ters : false; CIH.sirala = th.dataset.s; sayfa = 0; ciz(); }));
+    APP.querySelectorAll("[data-sf]").forEach((b) => (b.onclick = () => { sayfa += +b.dataset.sf; ciz(); }));
+    const ilk = APP.querySelector(".cih-tbl th");
+    if (ilk) APP.querySelector(".cih-tbl").style.setProperty("--cih-s1", ilk.offsetWidth + "px");
     APP.querySelectorAll("tr[data-h]").forEach((tr) => (tr.onclick = () => { const i = tr.dataset.h.indexOf("/"); location.hash = `#ogrenci/${enc(tr.dataset.h.slice(0, i))}/${enc(tr.dataset.h.slice(i + 1))}`; }));
     $("#cihCsv").onclick = () => metinIndir(csvMetin([CIH_SUTUN.map((c) => c[1]), ...sirali().map((r) => CIH_SUTUN.map((c) => c[2](r)))]), "dersnabzi_cihazlar.csv");
   };
@@ -1381,12 +1491,14 @@ function karma() {
   return ROUTES[r] ? { r, p } : { r: "dersler", p: [] };
 }
 
+const GENIS = new Set(["dersler", "ders", "cihazlar", "kalibrasyon"]);
 async function route() {
   if (!KEY) return askKey();
   const { r, p } = karma(), R = ROUTES[r];
   if (R.dersli) p[0] = String(p[0] || "").toUpperCase();
   CTX.code = R.dersli ? p[0] : null;
   cubukGuncelle(r);
+  APP.classList.toggle("genis", GENIS.has(r));   // tablo ağırlıklı sayfalar ekranı kaplar
   const seq = ++navSeq, live = () => seq === navSeq;
   onResize = null; ipucu(null);
   APP.innerHTML = '<div class="card muted">Yükleniyor…</div>';

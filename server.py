@@ -1636,7 +1636,7 @@ class Handler(BaseHTTPRequestHandler):
         if yol == "kalibrasyonlar":
             return self.send_json(yonetim.kalibrasyonlar(con, q.get("ogretmen") or None))
         if yol == "ders":
-            r = yonetim.ders(con, q.get("code", "").upper())
+            r = yonetim.ders(con, q.get("code", "").upper(), test_dir=TEST_DIR)
             return self.send_json(r) if r is not None else self.err("Ders bulunamadı", 404)
         if yol == "ogrenci":
             r = yonetim.ogrenci(con, q.get("code", "").upper(), q.get("sid", ""), test_dir=TEST_DIR)

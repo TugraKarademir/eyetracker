@@ -36,4 +36,9 @@ assert.match(tik, /guide\?\.bakarak/, "yalnız bakılan adımda tıklama engelle
 // 09.12: koyu-beyaz geçişi yumuşak (ani değil)
 const tonF = sayfa.slice(sayfa.indexOf("function ekranTonu"), sayfa.indexOf("function ekranTonu") + 600);
 assert.match(tonF, /transition/, "ekran tonu geçişi ani");
+// 09.12: içi boş talimat kutusu hiçbir adımda görünmez (ekranın sol üst çeyreğinde boş sarı kutu kalıyordu)
+assert.match(sayfa, /#guide:has\(> ?#gTxt:empty\) ?\{[^}]*display: ?none !important/, "boş talimat kutusu gizlenmiyor");
+// 09.12: ton geçişi uyarısı bir sonraki noktanın yerinde (uzak köşede değil)
+assert.match(ton, /async function tonaGec\(renk, metin, gecis = false, q = null\)/, "tonaGec nokta almıyor");
+assert.equal((sayfa.match(/await tonaGec\([A-Z_]+, "[^"]+", (true|false), [KB]\[0\]\)/g) || []).length, 2, "tonaGec çağrıları sonraki noktayı vermiyor");
 console.log("sayfa_sira: tamam");

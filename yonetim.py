@@ -178,11 +178,21 @@ def dersler(con, ara=None, bas=None, bit=None, ogretmen=None):
                "n_materyal": sum(tur.values()),
                "n_insan": tur.get("insan", 0), "n_yz": tur.get("yz", 0),
                "ort_dikkat": _yuv(_ort(r["attention"] for r in ornek)),
-               "kalibreli_pct": _pct(kal, len(ornek))}
+               "kalibreli_pct": _pct(kal, len(ornek)),
+               # 09.12: kamerayı açan (kurulum kaydı olan) ve bakış testini bitiren öğrenci sayısı
+               "n_kamerali": _sorgu(con, "SELECT COUNT(DISTINCT sid) FROM setups WHERE lesson_code=?", c)[0][0],
+               "n_bakis_bitti": _bakis_bitti_say(con, c)}
         if d["ended"] is None:
             row["bitmedi"] = True
         out.append(row)
     return out
+
+
+def _bakis_bitti_say(con, code):
+    try:
+        return _sorgu(con, "SELECT COUNT(DISTINCT sid) FROM bakis_testleri WHERE lesson_code=? AND durum='bitti'", code)[0][0]
+    except sqlite3.OperationalError:   # eski veritabanı: tablo yok
+        return 0
 
 
 def _span_sure(con, code, ended):
@@ -294,6 +304,79 @@ def _cihaz_ozet(setup):
     return out
 
 
+# 09.12: cihazlar sayfası ayrıntısı. Kurulumun cihazTam'ından + öğrencinin son biten bakış testi dosyasından
+# (ölçülen kamera fps'i, gözlük, ölçülen ekran inç). Ders kurulumu kameranın gerçek hızını ölçmez; o yüzden kaynak yazılır.
+CIHAZ_DETAY_ALAN = ("ekran", "ekranKullanilabilir", "dpr", "renkDerinligi", "tamEkran", "pencere", "jsHeapMB",
+                    "webgl2", "webgpu", "webgpuMimari", "kameraMaks", "videoGirisSayisi", "agTuru", "agHizMbps",
+                    "agGecikmeMs", "dil", "saatDilimi", "dokunmatikNokta", "uzaklikCm", "isciGecikmeMs",
+                    "gozluk", "ekranInc", "ekranIncYontem", "kameraFpsOlculen", "kameraFpsKaynak")
+_TEST_CIHAZ = {}   # yol -> (mtime, sonuç); test dosyası değişmedikçe yeniden okunmaz
+
+
+def bakis_cihaz(test_dir, dosya):
+    """Bakış testi dosyasından cihaz ölçüleri; dosya yok/okunamazsa None."""
+    yol = _klasor_dosya(test_dir, os.path.basename(dosya or ""))
+    if not yol:
+        return None
+    try:
+        mt = os.path.getmtime(yol)
+        if yol in _TEST_CIHAZ and _TEST_CIHAZ[yol][0] == mt:
+            return _TEST_CIHAZ[yol][1]
+        with open(yol, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    oz, kat = _d(d.get("cihazOzet")), _d(d.get("katilimci"))
+    eb = _d(kat.get("ekranBoyu"))
+    inc = _say(eb.get("kartInc")) if eb.get("yontem") == "kart" and _say(eb.get("kartInc")) else _say(eb.get("inc"))
+    out = {"kameraFpsOlculen": _say(oz.get("kameraFpsOlculen")),
+           "gozluk": kat.get("gozluk") if isinstance(kat.get("gozluk"), str) else None,
+           "ekranInc": inc, "ekranIncYontem": eb.get("yontem") if isinstance(eb.get("yontem"), str) else None}
+    _TEST_CIHAZ[yol] = (mt, out)
+    return out
+
+
+def cihaz_detay(setup, bakis=None):
+    """Düz ayrıntı sözlüğü (CIHAZ_DETAY_ALAN); bilinmeyen alan None."""
+    setup, bakis = _d(setup), _d(bakis)
+    tam = _d(setup.get("cihazTam"))
+    e, k, ag, dg = _d(tam.get("ekran")), _d(tam.get("kamera")), _d(tam.get("ag")), _d(tam.get("diger"))
+    g, yt = _d(tam.get("gpu")), _d(_d(tam.get("kamera")).get("yetenek"))
+    iki = lambda a, b: f"{int(a)}×{int(b)}" if _say(a) and _say(b) else None
+    yazi = lambda v: v if isinstance(v, str) and v else None
+    bool_ = lambda v: v if isinstance(v, bool) else None
+    kmaks = iki(yt.get("maxWidth"), yt.get("maxHeight"))
+    if kmaks and _say(yt.get("maxFrameRate")):
+        kmaks += f" @{yt['maxFrameRate']:g}"
+    fps = _say(bakis.get("kameraFpsOlculen"))
+    out = {
+        "ekran": iki(e.get("width"), e.get("height")), "ekranKullanilabilir": iki(e.get("availWidth"), e.get("availHeight")),
+        "dpr": _say(e.get("dpr")), "renkDerinligi": _say(e.get("colorDepth")), "tamEkran": bool_(e.get("tamEkran")),
+        "pencere": iki(e.get("innerW"), e.get("innerH")), "jsHeapMB": _say(_d(tam.get("bellek")).get("jsHeapLimitMB")),
+        "webgl2": bool_(g.get("webgl2")), "webgpu": bool_(g.get("webgpu")),
+        "webgpuMimari": yazi(_d(g.get("webgpuAdapter")).get("architecture")),
+        "kameraMaks": kmaks, "videoGirisSayisi": _say(k.get("videoGirisSayisi")),
+        "agTuru": yazi(ag.get("effectiveType")), "agHizMbps": _say(ag.get("downlinkMbps")), "agGecikmeMs": _say(ag.get("rttMs")),
+        "dil": yazi(dg.get("dil")), "saatDilimi": yazi(dg.get("saatDilimi")), "dokunmatikNokta": _say(dg.get("dokunmatikNokta")),
+        "uzaklikCm": _say(setup.get("uzaklikCm")), "isciGecikmeMs": _say(setup.get("gecikmeMs")),
+        "gozluk": yazi(bakis.get("gozluk")), "ekranInc": _say(bakis.get("ekranInc")), "ekranIncYontem": yazi(bakis.get("ekranIncYontem")),
+        "kameraFpsOlculen": fps, "kameraFpsKaynak": "bakış testi" if fps is not None else None,
+    }
+    return {a: out.get(a) for a in CIHAZ_DETAY_ALAN}
+
+
+def _ogr_cihaz(setup, bakis_satir, test_dir):
+    """(cihaz özeti, ayrıntı): özetteki ölçülen fps kurulumda yoksa son biten bakış testinden doldurulur."""
+    biten = [r for r in bakis_satir if r["durum"] == "bitti"]
+    bc = bakis_cihaz(test_dir, biten[-1]["dosya"]) if biten and test_dir else None
+    oz, det = cihaz_ozet(setup), cihaz_detay(setup, bc)
+    if oz is not None and oz.get("kameraFpsOlculen") is None and det["kameraFpsOlculen"] is not None:
+        oz = dict(oz, kameraFpsOlculen=det["kameraFpsOlculen"])
+    return oz, det
+
+
 def cihaz_tam(setup):
     """Öğrenci görünümü için ayrıntılı cihaz bilgisi: cihazTam (varsa) ya da cihaz2, kaynağı belirtilir; yoksa None."""
     if not isinstance(setup, dict):
@@ -346,7 +429,7 @@ def _son_kurulumlar(con, code):
     return son
 
 
-def cihazlar(con):
+def cihazlar(con, test_dir=None):
     """Bütün derslerdeki öğrencilerin cihaz özeti, bakış testi durumu ve GazeLab doğruluğu (tek liste)."""
     out = []
     for d in _sorgu(con, "SELECT code, name FROM lessons ORDER BY created DESC, rowid DESC"):
@@ -357,12 +440,13 @@ def cihazlar(con):
         for s in _sorgu(con, "SELECT * FROM students WHERE lesson_code=? ORDER BY joined", d["code"]):
             out.append({"code": d["code"], "ders": d["name"], "sid": s["sid"], "name": s["name"],
                         "participant_code": s["participant_code"],
-                        "cihaz": cihaz_ozet(kur.get(s["sid"])), "bakis": _bakis_ozet(bk.get(s["sid"], [])),
+                        "cihaz": None, "cihazDetay": None, "bakis": _bakis_ozet(bk.get(s["sid"], [])),
                         "onay": _onay(s)})
+            out[-1]["cihaz"], out[-1]["cihazDetay"] = _ogr_cihaz(kur.get(s["sid"]), bk.get(s["sid"], []), test_dir)
     return out
 
 
-def ders(con, code):
+def ders(con, code, test_dir=None):
     d = _sorgu(con, "SELECT * FROM lessons WHERE code=?", code)
     if not d:
         return None
@@ -411,7 +495,8 @@ def ders(con, code):
                     "ort_dikkat": o["ort_dikkat"], "ort_enerji": o["ort_enerji"],
                     "baskin_duygu": o["baskin_duygu"], "n_ornek": o["n_ornek"],
                     "kalite": kl, "onay": _onay(s), "bakis": _bakis_ozet(bks.get(s["sid"], [])),
-                    "cihaz": cihaz_ozet(kurs.get(s["sid"]))})
+                    "cihaz": None, "cihazDetay": None})
+        ogr[-1]["cihaz"], ogr[-1]["cihazDetay"] = _ogr_cihaz(kurs.get(s["sid"]), bks.get(s["sid"], []), test_dir)
     spans = [dict(s) for s in _sorgu(
         con, "SELECT * FROM material_spans WHERE lesson_code=? ORDER BY t_start", code)]
     return {"ders": d, "zaman": zaman, "spans": spans, "materyaller": mats,
