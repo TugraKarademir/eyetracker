@@ -1170,7 +1170,7 @@ function adimSatiri() {
   return `<div style="font-size:15px;color:#facc15">Adım ${i + 1} / ${ADIMLAR.length} · ${adimAd(adimSimdi)}</div>` +
     (s ? `<div style="font-size:14px;opacity:.7;margin-top:-10px">Sırada: ${adimAd(s)} — ${adimAcik(s)}</div>` : "");
 }
-function hazirKarti(baslik, metin, dugme) {
+function hazirKarti(baslik, metin, dugme = "Başla") {   // 09.12: düğme yazısı verilmezse "Başla" ("undefined" yazıyordu)
   if (GOMULU && GOMULU_KART[adimSimdi]) {   // gömülü: aynı kart, sade talimat (sayı ve yöntem adı yok)
     const [b, m] = GOMULU_KART[adimSimdi]; baslik = b; metin = typeof m === "function" ? m() : m; dugme = "Başla";
   }
@@ -1224,6 +1224,7 @@ async function bakisNoktalari(P, tur, no0, top, parlak) {
 // metin: bekleme süresince talimat kutusunda; gecis: renk değişiyorsa yumuşak geçiş süresi de beklenir (kamera yeni tona sonra uyar)
 // q: bir sonraki noktanın yeri; uyarı orada çıkar (göz zaten oraya bakar, nokta da orada belirir). Yoksa olağan yer.
 async function tonaGec(renk, metin, gecis = false, q = null) {
+  document.querySelectorAll(".tgt").forEach((n) => n.remove()); noktaEtiketSil();   // 09.12: önceki turun son noktası (ör. sağ alt) geçişte ekranda kalıyordu
   await kameraKilit(false);
   const g = $("#guide"); $("#gTxt").innerHTML = metin;
   if (q) { g.style.left = q.x + "px"; g.style.top = q.y + "px"; } else yerlestir();
@@ -1240,7 +1241,7 @@ async function tonaGec(renk, metin, gecis = false, q = null) {
 let IZLEME_SONUC = null;
 async function hareketliHedef() {
   const Y = IzlemeYol.olustur(innerWidth, innerHeight), S = IzlemeYol.SURE_SN, [bx, by] = IzlemeYol.konum(Y, 0);
-  await hazirKarti(`🎯 Hareketli nokta (${S} sn)`, `Sarı nokta ekranda sürekli dolaşacak. <b>Yalnız gözünüzle izleyin</b>; başınızı sabit tutun, tıklamayın.`);
+  await hazirKarti(`🎯 Hareketli nokta (${S} sn)`, `Sarı nokta ekranda sürekli dolaşacak. <b>Yalnız gözünüzle izleyin</b>; başınızı sabit tutun, tıklamayın.`, "Başla");
   const q = { x: Math.round(bx), y: Math.round(by) };
   guide = { round: "izleme", targets: [q], total: 1, startN: 0, ozet: "", meds: [], bakarak: true };
   const O = [];

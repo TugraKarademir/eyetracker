@@ -65,4 +65,9 @@ assert.match(sayfa, /beyazTur: BEYAZ_SONUC, izleme: IZLEME_SONUC/, "izleme sonuc
   assert.match(ogr, /if \(olcumSuruyor \|\| t - sonTik < TIK_REB_MS \|\| t - sonReB >= 1000\)/, "tıklamada büyük göz kesiti alınmıyor");
   assert.match(ogr, /const TIK_REB_MS = 500/);
 }
+// 09.12: kart düğmesi hiçbir çağrıda "undefined" yazmaz; hareketli nokta kartı düğme yazısı verir
+assert.match(sayfa, /function hazirKarti\(baslik, metin, dugme = "Başla"\)/, "kart düğmesinin varsayılan yazısı yok");
+assert.match(sayfa, /hazirKarti\(`🎯 Hareketli nokta \(\$\{S\} sn\)`, `[^`]+`, "Başla"\)/, "hareketli nokta kartı düğme yazısı vermiyor");
+// 09.12: ton geçişinde önceki noktanın sarı halkası ve etiketi kalmaz (uyarı sol üstte, eski nokta sağ altta kalıyordu)
+assert.match(ton, /async function tonaGec[^\n]*\n  document\.querySelectorAll\("\.tgt"\)\.forEach\(\(n\) => n\.remove\(\)\); noktaEtiketSil\(\);/, "ton geçişinde eski nokta kalıyor");
 console.log("sayfa_sira: tamam");
