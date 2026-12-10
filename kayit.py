@@ -156,7 +156,8 @@ def bakis_testi_yaz(con, lesson, sid, t, dosya, durum, gl_acc=None, model=None):
         con.execute("INSERT INTO bakis_testleri(lesson_code,sid,t,dosya,durum,gl_acc,model) VALUES(?,?,?,?,?,?,?)"
                     " ON CONFLICT(dosya) DO UPDATE SET t=excluded.t, durum=excluded.durum,"
                     " gl_acc=excluded.gl_acc, model=excluded.model"
-                    " WHERE NOT (bakis_testleri.durum='bitti' AND excluded.durum<>'bitti')",   # bitti'den ara'ya dönmez
+                    " WHERE NOT (bakis_testleri.durum='bitti' AND excluded.durum<>'bitti')"   # bitti'den geri dönmez
+                    " AND NOT (bakis_testleri.durum='durdu' AND excluded.durum='ara')",   # durdu'dan ara'ya dönmez
                     (lesson, sid, t, dosya, durum, gl_acc, model))
 
 

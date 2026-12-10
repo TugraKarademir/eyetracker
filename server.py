@@ -33,6 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import kayit
+import veri_seti
 import yonetim
 
 # PyInstaller paketinde (frozen) dosyalar sys._MEIPASS altında; geliştirmede bu dosyanın klasörü.
@@ -428,7 +429,7 @@ def public_student(s, t):
         # Ölçüm hiç gelmediyse None (panelde "–"); 0 göstermek ölçülmemiş değeri ölçülmüş gibi gösterirdi
         "attention": round(m["attention"]) if isinstance(m.get("attention"), (int, float)) else None,
         "energy": round(m["energy"]) if isinstance(m.get("energy"), (int, float)) else None,
-        "emotion": m.get("emotion", "notr"), "face": m.get("face", False),
+        "emotion": m.get("emotion"), "face": m.get("face", False),
         "lookingAway": m.get("lookingAway", False), "eyesClosed": m.get("eyesClosed", False),
         "tabHidden": m.get("tabHidden", False), "odakYok": m.get("odakYok", False),
         "ayriSn": round(t - s["ayri_since"]) if s.get("ayri_since") and online else None,   # sekme gizli / odak başka yerde, kaç sn'dir
@@ -610,14 +611,17 @@ def aggregate(cls, t):
     pool = [s for s in cls["students"].values() if s["demo"] == demo]
     emo = {e: 0 for e in EMOTIONS}
     for s in online:
-        emo[s["metrics"].get("emotion", "notr")] = emo.get(s["metrics"].get("emotion", "notr"), 0) + 1
+        e = s["metrics"].get("emotion")
+        if e is not None:   # duygu ölçülmeyen (yüz yok) öğrenci sayılmaz
+            emo[e] = emo.get(e, 0) + 1
     n = len(online)
+    enl = [s["metrics"]["energy"] for s in online if isinstance(s["metrics"].get("energy"), (int, float))]
     return {
         "demo": demo,
         "present": n,
         "total": len(pool),
         "attention": round(sum(s["metrics"].get("attention", 0) for s in online) / n) if n else None,
-        "energy": round(sum(s["metrics"].get("energy", 0) for s in online) / n) if n else None,
+        "energy": round(sum(enl) / len(enl)) if enl else None,
         "emotions": emo,
         "hands": sum(1 for s in pool if s["hand"]),
         "gaze": gaze_agg(online),
@@ -834,7 +838,8 @@ def record_metrics(cls, s, m, t, gaze=None):
             mat = round(gaze["share"].get("materyal", 0), 2)
         add_heat(cls, gaze["pts"], demo=s["demo"])
         ogrenci_isi(s, gaze)
-    s["samples"].append([round(t, 1), round(m["attention"]), round(m["energy"]), m["emotion"], mat])
+    en = m.get("energy")
+    s["samples"].append([round(t, 1), round(m["attention"]), round(en) if en is not None else None, m.get("emotion"), mat])
     if m["attention"] < LOW_ATT:
         if not s["low_since"]:
             s["low_since"] = t
@@ -849,7 +854,7 @@ def record_metrics(cls, s, m, t, gaze=None):
     else:
         s["low_since"] = None
         s["low_alerted"] = False
-    if m["energy"] < LOW_ENERGY:
+    if en is not None and en < LOW_ENERGY:
         add_alert(cls, "energy", f"{s['name']} yorgun görünüyor (enerji %{round(m['energy'])}).",
                   "en_" + s["id"], t, cooldown=180, demo=s["demo"])
 
@@ -1226,7 +1231,7 @@ def _testlog_geri_mi(yol, n_log, bitti):
         try:
             with open(yol, encoding="utf-8") as f:
                 eski = json.load(f)
-            son = (len(eski.get("log") or []), eski.get("durum") == "bitti")
+            son = (len(eski.get("log") or []), eski.get("durum") in ("bitti", "durdu"))
         except (OSError, ValueError, AttributeError):
             son = None
     if son is None:
@@ -1268,15 +1273,18 @@ def build_report(cls):
         smp = s["samples"]
         emo = {e: 0 for e in EMOTIONS}
         for x in smp:
-            emo[x[3]] = emo.get(x[3], 0) + 1
+            if x[3] is not None:
+                emo[x[3]] = emo.get(x[3], 0) + 1
         n = len(smp)
+        ne = sum(emo.values())   # duygusu ölçülen örnek
+        ens = [x[2] for x in smp if x[2] is not None]
         students.append({
             "name": s["name"], "demo": s["demo"],
             "avgAttention": round(sum(x[1] for x in smp) / n) if n else None,
-            "avgEnergy": round(sum(x[2] for x in smp) / n) if n else None,
+            "avgEnergy": round(sum(ens) / len(ens)) if ens else None,
             "lowAttentionPct": round(100 * sum(1 for x in smp if x[1] < LOW_ATT) / n) if n else None,
-            "dominantEmotion": max(emo, key=emo.get) if n else None,
-            "emotions": {k: round(100 * v / n) if n else 0 for k, v in emo.items()},
+            "dominantEmotion": max(emo, key=emo.get) if ne else None,
+            "emotions": {k: round(100 * v / ne) if ne else 0 for k, v in emo.items()},
             "minutes": round((smp[-1][0] - smp[0][0]) / 60, 1) if n > 1 else 0,
             "hands": s["hand_count"], "messages": s["chat_count"], "reactions": s["reactions"],
             "materialPct": material_pct(smp),
@@ -1302,7 +1310,7 @@ def build_report(cls):
         "topics": cls.get("topic_log", []),
         "created": cls["created"], "ended": cls["ended"], "durationMin": round((end - cls["created"]) / 60, 1),
         "avgAttention": round(sum(p["attention"] for p in valid) / len(valid)) if valid else None,
-        "avgEnergy": round(sum(p["energy"] for p in valid) / len(valid)) if valid else None,
+        "avgEnergy": (lambda v: round(sum(v) / len(v)) if v else None)([p["energy"] for p in valid if p.get("energy") is not None]),
         "peakPresent": max((p["present"] for p in tl), default=0),
         "lowestMoment": lowest,
         "emotions": {k: round(100 * v / tot) for k, v in emo_total.items()},
@@ -1415,7 +1423,7 @@ class Handler(BaseHTTPRequestHandler):
         os.makedirs(TEST_DIR, exist_ok=True)
         ad = f"{zaman}_{on}{cihaz}_{son}.json"
         yol = os.path.join(TEST_DIR, ad)
-        bitti = b.get("durum") == "bitti"
+        bitti = b.get("durum") in ("bitti", "durdu")   # son durum (sonuç ekranı ya da kalibrasyon durdu): ara kayıt üzerine yazamaz
         with TESTLOG_LOCK:
             if kimlik is not None and _testlog_geri_mi(yol, len(b["log"]), bitti):
                 print(f"[testlog] {ad}: eski/kısa kayıt yazılmadı ({len(b['log'])} satır)")
@@ -1440,20 +1448,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def bakis_testi_bagla(self, b, ders, sid, ad):
         """Bakış testi kaydını dersler.db'de öğrenciye bağlar; öğretmen paneli için öğrencinin test durumunu günceller.
-        durum: 'bitti' (test sonuç ekranına ulaştı) ya da 'ara'. Bitti ama model aktarılmadıysa panelde 'bitmedi'."""
+        durum: 'bitti' (test sonuç ekranına ulaştı), 'durdu' (kalibrasyon durdu, ör. yüz profili alınamadı) ya da 'ara'.
+        Bitti ama model aktarılmadıysa panelde 'bitmedi'."""
+        durdu = b.get("durum") == "durdu"
         bitti = b.get("durum") == "bitti"
         g = b.get("glAcc")
         gl_acc = None if isinstance(g, bool) or not isinstance(g, (int, float)) or not math.isfinite(g) else round(clamp(g, 0, 100000), 1)
         model = _metin(b.get("model"), 60) if bitti else None
         t = now()
         with LOCK:
-            kayit.bakis_testi_yaz(KAYIT, ders, sid, t, ad, "bitti" if bitti else "ara", gl_acc, model)
+            kayit.bakis_testi_yaz(KAYIT, ders, sid, t, ad, "bitti" if bitti else "durdu" if durdu else "ara", gl_acc, model)
             s = CLASSES.get(ders, {}).get("students", {}).get(sid)
             if s is not None and isinstance(b.get("katilimci"), dict):
                 katilimci_guncelle(s, b["katilimci"].get("gozluk"), b["katilimci"].get("ekranBoyu"))
             eski = s.get("bakis") if s is not None else None
-            if s is not None and not (not bitti and eski and eski.get("dosya") == ad and eski.get("durum") in ("bitti", "bitmedi")):
-                s["bakis"] = {"durum": ("bitti" if model else "bitmedi") if bitti else "suruyor",
+            if s is not None and not (not bitti and not durdu and eski and eski.get("dosya") == ad and eski.get("durum") in ("bitti", "bitmedi", "durdu")):
+                s["bakis"] = {"durum": ("bitti" if model else "bitmedi") if bitti else "durdu" if durdu else "suruyor",
                               "glAcc": gl_acc, "model": model, "t": round(t), "dosya": ad}
 
     def test_log_isi(self):
@@ -1653,6 +1663,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(yonetim.karsilastirma(con, d or None))
         if yol == "katilimcilar":
             return self.send_json(kayit.katilimcilar(con))
+        if yol == "veri_seti":   # 09.12: derin öğrenme sayfası (ilk çağrı büyük kare dosyalarını tarar; sonra önbellek)
+            return self.send_json(veri_seti.ozet(con, TEST_DIR))
         if yol == "csv":
             tur, code = q.get("tur", "uzun"), q.get("code", "").upper()
             if tur == "ham":
@@ -2010,9 +2022,13 @@ class Handler(BaseHTTPRequestHandler):
         s = cls["students"].get(b.get("sid"))
         if not s:
             return self.err("Öğrenci bulunamadı", 404)
-        emotion = b.get("emotion") if b.get("emotion") in EMOTIONS else "notr"
-        m = {"attention": clamp(b.get("attention")), "energy": clamp(b.get("energy")), "emotion": emotion,
-             "face": bool(b.get("face")), "lookingAway": bool(b.get("lookingAway")),
+        # 09.12 (yalan veri yok): yüz yokken ya da değer gelmediyse enerji ve duygu boş (None); 0 ya da "notr" uydurulmaz
+        yuz = bool(b.get("face"))
+        en = b.get("energy")
+        energy = clamp(en) if yuz and isinstance(en, (int, float)) and not isinstance(en, bool) else None
+        emotion = b.get("emotion") if yuz and b.get("emotion") in EMOTIONS else None
+        m = {"attention": clamp(b.get("attention")), "energy": energy, "emotion": emotion,
+             "face": yuz, "lookingAway": bool(b.get("lookingAway")),
              "eyesClosed": bool(b.get("eyesClosed")), "tabHidden": bool(b.get("tabHidden")),
              "odakYok": bool(b.get("odakYok"))}   # pencere odakta değil (başka uygulama/pencere; sekme görünür olabilir)
         hse = temiz_hse(b.get("hse"))

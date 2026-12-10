@@ -265,6 +265,26 @@ class SunucuOrnek(unittest.TestCase):
         self.assertEqual(rows[0]["gaze_cal"], 1)
         self.assertEqual(rows[0]["coarse"], 0)
 
+    def test_metrics_yuzsuz_enerji_duygu_bos(self):
+        # 09.12 (yalan veri yok): yüz yokken enerji/duygu uydurulmaz; rapor ve sınıf özeti boşları saymaz
+        kod, key, sid = self.ogrenci()
+        self.metrik(kod, sid, energy=100, emotion="notr", face=False)
+        self.metrik(kod, sid, energy=None, emotion=None, face=True)
+        self.metrik(kod, sid, energy=60, emotion="mutlu", face=True)
+        rows = server.KAYIT.execute("SELECT energy, emotion, face FROM samples ORDER BY t").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [(None, None, 0), (None, None, 1), (60.0, "mutlu", 1)])
+        cls = server.CLASSES[kod]
+        self.assertEqual([x[2] for x in cls["students"][sid]["samples"]], [None, None, 60])
+        rap = server.build_report(cls)["students"][0]
+        self.assertEqual(rap["avgEnergy"], 60)
+        self.assertEqual(rap["dominantEmotion"], "mutlu")
+        self.assertEqual(rap["emotions"]["mutlu"], 100)
+        self.metrik(kod, sid, energy=50, emotion="mutlu", face=False)
+        agg = server.aggregate(cls, server.now())
+        self.assertIsNone(agg["energy"])
+        self.assertEqual(sum(agg["emotions"].values()), 0)
+        self.assertIsNone(server.public_student(cls["students"][sid], server.now())["emotion"])
+
     def test_metrics_hse_ogretmene_gider(self):
         kod, _, sid = self.ogrenci()
         self.metrik(kod, sid, hse={"top": "Happiness", "p": 0.62, "valence": 3, "arousal": -0.1})
@@ -1217,6 +1237,13 @@ class SinifTesti(unittest.TestCase):
         # bitti'den sonra daha uzun bitti kaydı yazılır
         _, r5 = post(self.base, "/api/testlog", {**son, "log": son["log"] + [{"msg": "ek"}]})
         self.assertNotIn("atlandi", r5)
+
+    def test_bakis_testi_durdu_kaydedilir(self):
+        # 09.12: yüz profilinde duran deneme "bitti" değil "durdu" olarak kaydedilir; ara kayıt onu geri almaz
+        con = server.KAYIT
+        kayit.bakis_testi_yaz(con, "D", "s_1", 1, "d.json", "durdu")
+        kayit.bakis_testi_yaz(con, "D", "s_1", 2, "d.json", "ara")
+        self.assertEqual(con.execute("SELECT durum FROM bakis_testleri").fetchone()[0], "durdu")
 
     def test_bakis_testi_satiri_bittiden_araya_donmez(self):
         con = server.KAYIT

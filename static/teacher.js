@@ -124,7 +124,7 @@ function renderState(s) {
   $("#kPres").textContent = a.present;
   // Sınıfta gerçek öğrenci yokken özetler yalnızca demo öğrencilerden gelir; bunu açıkça göster
   $("#kPresS").textContent = `/ ${a.total} ${a.demo ? "DEMO öğrenci (gerçek veri değil)" : "öğrenci"} çevrim içi` + (a.hands ? ` · ✋ ${a.hands}` : "");
-  const domKey = a.present ? Object.entries(a.emotions).sort((x, y) => y[1] - x[1])[0][0] : null;
+  const domKey = a.present && Object.values(a.emotions).some((v) => v > 0) ? Object.entries(a.emotions).sort((x, y) => y[1] - x[1])[0][0] : null;   // duygusu ölçülen öğrenci yoksa boş
   $("#kEmo").textContent = domKey ? `${EMO[domKey].icon} ${EMO[domKey].label}` : "–";
   $("#kEmoS").textContent = domKey ? `${a.emotions[domKey]} / ${a.present} öğrenci` : " ";
   if (a.present) emotionBars($("#emoBars"), a.emotions); else $("#emoBars").innerHTML = '<span class="muted small">veri yok (çevrim içi öğrenci yok)</span>';
@@ -153,7 +153,7 @@ function hseLine(st) {
   return `<div class="muted" style="font-size:12px" title="HSEmotion: valence olumsuz (-1) → olumlu (+1), arousal sakin (-1) → uyarılmış (+1)">🧠 ${HSE_AD[h.top] || esc(h.top)} %${Math.round(100 * h.p)} · V ${h.valence.toFixed(2)} · A ${h.arousal.toFixed(2)}</div>`;
 }
 // Sınıf testi: bakış testi durumu (sunucu: bakis_testleri) ve cihaz özeti (kurulum). Bilinmeyen "veri yok".
-const BT_DURUM = { suruyor: ["sürüyor", "var(--warn)"], bitti: ["bitti", "var(--good)"], bitmedi: ["bitmedi", "var(--bad)"] };
+const BT_DURUM = { suruyor: ["sürüyor", "var(--warn)"], bitti: ["bitti", "var(--good)"], bitmedi: ["bitmedi", "var(--bad)"], durdu: ["durdu", "var(--bad)"] };
 function btMetin(bt) {
   const [ad, renk] = BT_DURUM[bt?.durum] || ["başlamadı", "var(--muted)"];
   const ek = bt?.durum === "bitti" ? ` · GazeLab ${bt.glAcc != null ? `${Math.round(bt.glAcc)} px` : "veri yok"} · ${esc(bt.model || "veri yok")}` : "";
@@ -193,7 +193,7 @@ function renderStudents(list) {
       : st.hand && !st.demo ? `<button class="btn sm primary floor-btn" data-floor="${st.id}">🎙️ Söz ver</button>` : "";
     return `<div class="stu ${st.online ? "" : "off"} ${low ? "low" : ""} ${speaking ? "speaking" : ""}" data-sid="${st.id}" style="cursor:pointer" title="Ayrıntılar için tıklayın">
       ${st.hand ? `<span class="hand" data-lower="${st.id}" title="Eli indir">✋</span>` : ""}
-      <div class="top"><div class="av">${st.online ? EMO[st.emotion]?.icon || "😐" : "💤"}</div>
+      <div class="top"><div class="av">${st.online ? EMO[st.emotion]?.icon || "❔" : "💤"}</div>
         <div style="min-width:0"><div class="nm">${esc(st.name)}${st.demo ? ' <span class="pill" style="font-size:10px;padding:1px 6px">demo</span>' : ""}</div>
         <div class="st">${statusText(st)}${low ? ` · ${st.lowFor} sn` : ""}</div></div></div>
       <div class="metric"><span>Dikkat</span><div class="bar"><i style="width:${st.online && st.attention != null ? st.attention : 0}%;background:${levelColor(st.attention)}"></i></div><b>${st.online && st.attention != null ? st.attention : "–"}</b></div>
@@ -260,7 +260,7 @@ function ayrintiCiz(d) {
   const m = d.metrics || {}, k = d.kurulum || {}, kal = d.kal, e = d.ekran;
   const smp = d.samples || [];
   const son = smp.slice(-30);
-  const ort = (i) => son.length ? Math.round(son.reduce((a, x) => a + x[i], 0) / son.length) : null;
+  const ort = (i) => { const v = son.map((x) => x[i]).filter((x) => x != null); return v.length ? Math.round(v.reduce((a, x) => a + x, 0) / v.length) : null; };   // boş (ölçülmeyen) değerler ortalamaya girmez
   const durum = [statusText(d), m.eyesClosed ? "gözler kapalı" : "", m.lookingAway ? "ekrana bakmıyor" : ""].filter(Boolean);
   const ayr = window.VeriDurum?.ayrilma({ ...d, tabHidden: m.tabHidden ?? d.tabHidden, odakYok: m.odakYok ?? d.odakYok });
   // Sekme gizliyse kamera işlenmez, son HSEmotion değeri bayattır: gösterilmez. Yalnız başka pencerede ise (sekme görünür) ölçüm sürer: gösterilir, not düşülür.
@@ -269,7 +269,7 @@ function ayrintiCiz(d) {
   const satir = (a, b) => `<div class="row" style="justify-content:space-between;font-size:13px;gap:10px"><span class="muted">${a}</span><b style="text-align:right">${b}</b></div>`;
   ayrintiDlg.innerHTML = `
     <div style="display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border)">
-      <div style="font-size:30px">${d.online ? EMO[d.emotion]?.icon || "😐" : "💤"}</div>
+      <div style="font-size:30px">${d.online ? EMO[d.emotion]?.icon || "❔" : "💤"}</div>
       <div style="flex:1;min-width:0"><div style="font-size:18px;font-weight:700">${esc(d.name)}${d.demo ? ' <span class="pill" style="font-size:10px">demo</span>' : ""}</div>
         <div class="muted small">${esc(durum.join(" · "))} · katıldı ${fmtTime(d.joined)}${d.pcode ? ` · kod ${esc(d.pcode)}` : ""}</div></div>
       <button class="btn sm" data-kapat>✕ Kapat</button>

@@ -297,6 +297,9 @@ class CihazOnayTest(unittest.TestCase):
         o = {s["sid"]: s for s in yonetim.ders(con, "D1")["ogrenciler"]}
         self.assertEqual(o["s1"]["bakis"]["durum"], "bitmedi")
         self.assertEqual(o["s2"]["bakis"]["durum"], "suruyor")
+        bakis_testi_yaz(con, "D1", "s2", 400, "c2.json", "durdu", None, None)   # 09.12: kalibrasyon durdu
+        o = {s["sid"]: s for s in yonetim.ders(con, "D1")["ogrenciler"]}
+        self.assertEqual(o["s2"]["bakis"]["durum"], "durdu")
 
     def test_cihaz_ozet_cihaz2den(self):
         s = {"tarayici": "Chrome 120.0.1", "kamera": "1280x720", "fps": 30, "islemeFps": 25, "isci": True,

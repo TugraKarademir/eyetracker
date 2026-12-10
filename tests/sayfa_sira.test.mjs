@@ -76,6 +76,7 @@ assert.match(sayfa, /hazirKarti\(`🎯 Hareketli nokta \(\$\{S\} sn\)`, `[^`]+`,
   // sekme/odak olayında 1 sn içinde ikinci örnek gönderilmez (çift örnek)
   assert.match(ogr, /const olayGonder = \(\) => \{ if \(analyzer && performance\.now\(\) - sonGonderim >= 1000\) sendMetrics\(\); \};/, "olayda çift örnek engellenmiyor");
   assert.match(ogr, /sonGonderim = performance\.now\(\);/);
+  assert.match(ogr, /sendTimer = setInterval\(\(\) => \{ if \(performance\.now\(\) - sonGonderim >= 1000\) sendMetrics\(\); \}, 2000\)/, "zamanlayıcı olaydan hemen sonra çift örnek gönderiyor");
   assert.doesNotMatch(ogr, /addEventListener\("blur", \(\) => \{ if \(analyzer\) sendMetrics\(\); \}\)/);
   // kontrol noktası sekme gizliyken yapıldıysa sıra harcanmaz, sekme görünür olunca yeniden sorulur
   assert.match(ogr, /if \(L\.some\(\(m\) => m\.gizli\)\) \{ olcumSira--; tekrar = true; \}/, "gizli sekmedeki kontrol noktası tekrarlanmıyor");
@@ -88,7 +89,9 @@ assert.match(sayfa, /hazirKarti\(`🎯 Hareketli nokta \(\$\{S\} sn\)`, `[^`]+`,
   const html = fs.readFileSync(new URL("../static/student.html", import.meta.url), "utf8");
   assert.match(html, /<script src="\/dikkat_karar\.js"><\/script>\s*<script src="\/student\.js">/);
   assert.match(ogr, /const away = DikkatKarar\.ekranDisi\(\{ basAway: s\.lookingAway, basTasma: s\.basTasma, g, gizli: document\.hidden \}\);/);
-  assert.match(ogr, /face: DikkatKarar\.yuzVar\(ham, s\.face\)/);
+  assert.match(ogr, /const yuz = DikkatKarar\.yuzVar\(ham, s\.face\);/);
+  // 09.12 (yalan veri yok): yüz yokken enerji ve duygu boş gider
+  assert.match(ogr, /energy: yuz \? s\.energy : null, emotion: yuz \? s\.emotion : null,\s*face: yuz,/, "yüz yokken enerji/duygu gönderiliyor");
   assert.match(ogr, /ham\.hseDurum = DikkatKarar\.hseNeden\(/);
   assert.match(ogr, /ham\.sonKareYuz = s\.face \? 1 : 0; ham\.basTasma = s\.basTasma \? 1 : 0;/);
   assert.match(fs.readFileSync(new URL("../static/analyzer.js", import.meta.url), "utf8"), /s\.basTasma = !!det && \(dy > 0 \|\| dp > 0\);/);

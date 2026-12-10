@@ -102,7 +102,7 @@ $("#camBtn").onclick = async () => {
     $("#vbadge").textContent = "Hazırlanıyor: ekrana bakın…";
     analyzerHazir = true;
     if (!kalCerceve) analyzer.start();   // bakış testi açıksa kapanınca başlar (iki MediaPipe aynı anda çalışmasın)
-    sendTimer = setInterval(sendMetrics, 2000);
+    sendTimer = setInterval(() => { if (performance.now() - sonGonderim >= 1000) sendMetrics(); }, 2000);   // 09.12: olay gönderiminden hemen sonra ikinci (çift) örnek gitmesin
   } catch (err) {
     console.error(err);
     $("#vbadge").textContent = "Model yüklenemedi (internet bağlantısını kontrol edin)";
@@ -164,8 +164,10 @@ async function sendMetrics() {
       ham.sonKareYuz = s.face ? 1 : 0; ham.basTasma = s.basTasma ? 1 : 0;
       if (!ht) ham.hseDurum = DikkatKarar.hseNeden({ acik: $("#hseChk").checked, gizli: document.hidden, occluded: hse.occluded, status: hse.status, probs: hse.probs }); }
     tiklamaHatalariGonder(ham?.pose3 || null);
-    const govde = { code: CODE, sid: SID, attention: s.attention, energy: s.energy, emotion: s.emotion,
-      face: DikkatKarar.yuzVar(ham, s.face), lookingAway: away, eyesClosed: s.eyesClosed, tabHidden: document.hidden, odakYok: !document.hasFocus(), gaze: g, ekran: ekranBilgi(), kurulum, ...kal,
+    // 09.12 (yalan veri yok): yüz yokken enerji ve duygu ölçülmez; son değer/varsayılan "nötr" yerine boş gider
+    const yuz = DikkatKarar.yuzVar(ham, s.face);
+    const govde = { code: CODE, sid: SID, attention: s.attention, energy: yuz ? s.energy : null, emotion: yuz ? s.emotion : null,
+      face: yuz, lookingAway: away, eyesClosed: s.eyesClosed, tabHidden: document.hidden, odakYok: !document.hasFocus(), gaze: g, ekran: ekranBilgi(), kurulum, ...kal,
       hse: ht ? { top: ht.name, p: ht.p, valence: hse.valence, arousal: hse.arousal } : null, ...(ham ? { ham } : {}) };
     const t = Date.now();
     // Yerel yedek (bellekte): gönderilen gövdenin aynısı + gönderim zamanı + sunucu yanıtı (başarısız gönderim de kalır)

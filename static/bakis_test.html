@@ -563,7 +563,7 @@ const BAGLAM = (() => {
 const KIMLIK_KOK = (() => { const d = new Date(), z = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}_${Math.random().toString(16).slice(2, 8).padEnd(6, "0")}`; })();
 let KAYIT_KIMLIK = KIMLIK_KOK, denemeNo = 0;
-let KAYIT_SONUC = {};   // test sonuç ekranına ulaşınca { durum: "bitti", glAcc, model }; sonraki ara gönderimler de bunu taşır
+let KAYIT_SONUC = {};   // test sonuç ekranına ulaşınca { durum: "bitti", glAcc, model }; kalibrasyon durursa { durum: "durdu", neden }; sonraki ara gönderimler de bunu taşır
 function cihaz2() {   // tarayıcının verdiği kadarı, vermediği null (uydurma yok)
   let gpu = null;
   try { const gl = document.createElement("canvas").getContext("webgl"), x = gl?.getExtension("WEBGL_debug_renderer_info");
@@ -1381,7 +1381,7 @@ async function guideStart() {
     tlog("kalibrasyon durdu: yüz profili alınamadı");
     $("#resTxt").innerHTML = "Yüz yeterince görülemedi.<br><span class='muted'>Kameraya düz bakın, ışığı kontrol edin.</span>";
     const x = gaze?.diag; if (x) tlog(`[tanı] toplam: ${x.kare} kare, yüz ${x.yuz}, hata ${x.hata}${x.sonHata ? ` (son: ${x.sonHata})` : ""} | ${x.delegate}, video ${x.video}`, x);
-    KAYIT_SONUC = { durum: "bitti", glAcc: null, model: null };   // test bitti ama kalibrasyon yok: öğretmen panelinde "bitmedi"
+    KAYIT_SONUC = { durum: "durdu", neden: "yüz profili alınamadı", glAcc: null, model: null };   // 09.12: kalibrasyon durdu ("bitti" yazılmaz)
     taniOzetYaz();
     const dosya = await testKaydiGonder(KAYIT_SURE.son);
     if (GOMULU) { gomuluBitis(false, "Kameraya düz bakın ve yüzünüzün aydınlık olduğundan emin olun."); return; }

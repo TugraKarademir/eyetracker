@@ -423,6 +423,30 @@ def ham_isleme(con, code, sid):
 HAM_KAYNAK = "dersin ham ölçümleri, sekme görünürken medyan"
 
 
+def bas_ozet(hsat):
+    """09.12: baş uyarıları, dersin ham ölçümlerinden. hsat: [(t, tab_hidden, ham)].
+    tasma: yüz görülen örneklerde başın kalibrasyonda öğrenilen ekran alanı dışına taşıdığı örneklerin payı (ham.basTasma,
+    09.12'den önceki kayıtlarda yok). fark: kalibrasyondaki baş duruşuna göre mutlak sapmanın medyanı (ham.basFark;
+    yaw/pitch/roll derece, uzaklık cm). Ölçüm yoksa None (uydurulmaz)."""
+    tas, fk = [], {"yaw": [], "pitch": [], "roll": [], "dist": []}
+    for _, gizli, h in hsat:
+        h = _j(h) if isinstance(h, str) else h
+        if not isinstance(h, dict) or gizli or not h.get("yuzN"):
+            continue
+        if h.get("basTasma") in (0, 1):
+            tas.append(h["basTasma"])
+        bf = h.get("basFark")
+        if isinstance(bf, dict):
+            for k in fk:
+                v = bf.get(k)
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    fk[k].append(abs(v))
+    if not tas and not any(fk.values()):
+        return None
+    return {"tasma_pct": round(100 * sum(tas) / len(tas)) if tas else None, "tasma_n": len(tas),
+            "fark": {k: (round(_medyan(v), 1) if v else None) for k, v in fk.items()}, "fark_n": len(fk["yaw"])}
+
+
 def _ogr_cihaz(setup, bakis_satir, test_dir, ham=None):
     """(cihaz özeti, ayrıntı): özetteki ölçülen fps kurulumda yoksa son biten bakış testinden; işlenen kare/sn ve işçi
     gecikmesi kurulumda yoksa dersin ham ölçümlerinin medyanından (ham_isleme) doldurulur."""
@@ -455,6 +479,8 @@ def _durum(son):
         return "baslamadi"
     if son["durum"] == "bitti":
         return "bitti" if son["model"] else "bitmedi"   # öğretmen paneliyle aynı kural
+    if son["durum"] == "durdu":
+        return "durdu"   # 09.12: kalibrasyon durdu (ör. yüz profili alınamadı)
     return "suruyor"
 
 
@@ -704,6 +730,7 @@ def ogrenci(con, code, sid, test_dir=None):
         "cihaz": cih, "cihaz_kaynak": kaynak,
         "cihaz_tam": cihaz_tam(son_kur),
         "kalite": _kalite_ozet(rs, _son_hata(con, code, sid)),
+        "bas": bas_ozet(hsat),
         "ornekler": [[r["t"], r["attention"], r["energy"], r["emotion"],
                       r["material_id"]] for r in rs],
         "bakis": bakis,
