@@ -1,5 +1,6 @@
 import contextlib
 import io
+import gzip
 import json
 import subprocess
 import sys
@@ -26,6 +27,7 @@ def basla():
     gecici = tempfile.mkdtemp()
     server.DATA = gecici
     server.KAYIT = kayit.ac(os.path.join(gecici, "dersler.db"))
+    eski_ekran, server.EKRANLAR = server.EKRANLAR, server.ekranlar.Ekranlar(os.path.join(gecici, "ekranlar.json"))
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
@@ -34,6 +36,7 @@ def basla():
         httpd.server_close()
         server.KAYIT.close()
         server.DATA = eski_data
+        server.EKRANLAR = eski_ekran
         shutil.rmtree(gecici, ignore_errors=True)
     return "http://127.0.0.1:%d" % httpd.server_address[1], kapat
 
@@ -284,6 +287,15 @@ class SunucuOrnek(unittest.TestCase):
         self.assertIsNone(agg["energy"])
         self.assertEqual(sum(agg["emotions"].values()), 0)
         self.assertIsNone(server.public_student(cls["students"][sid], server.now())["emotion"])
+
+    def test_metrics_yuzsuz_bakmiyor_bos(self):
+        # 10.12: yüz yokken "ekrana bakmıyor" bilinemez: 0 değil boş
+        kod, key, sid = self.ogrenci()
+        self.metrik(kod, sid, face=False, lookingAway=False)
+        self.metrik(kod, sid, face=True, lookingAway=True)
+        self.metrik(kod, sid, face=True, lookingAway=False)
+        rows = server.KAYIT.execute("SELECT away FROM samples ORDER BY t").fetchall()
+        self.assertEqual([r[0] for r in rows], [None, 1, 0])
 
     def test_metrics_hse_ogretmene_gider(self):
         kod, _, sid = self.ogrenci()
@@ -955,13 +967,18 @@ class KareKaydi(unittest.TestCase):
     def test_gecerli_yazilir_ve_ustune_yazilir(self):
         govde = {"kareKimlik": "20261125_090000_ab12", "baslik": {"surum": 1}, "kareler": [{"a": "bakarak", "t": 5, "h": [100, 200, 1]}]}
         kod, r = post(self.base, "/api/testlog-kare", govde)
-        self.assertEqual((kod, r["ok"], r["dosya"], r["kare"]), (200, True, "20261125_090000_ab12_kare.json", 1))
+        self.assertEqual((kod, r["ok"], r["dosya"], r["kare"]), (200, True, "20261125_090000_ab12_kare.json.gz", 1))
         govde["kareler"].append({"a": "bakarak", "t": 70})
         kod, r = post(self.base, "/api/testlog-kare", govde)
         self.assertEqual((kod, r["kare"]), (200, 2))
-        with open(os.path.join(self.td, r["dosya"]), encoding="utf-8") as f:
+        with gzip.open(os.path.join(self.td, r["dosya"]), "rt", encoding="utf-8") as f:
             self.assertEqual(json.load(f), {**govde, "sunucuSurum": server.SURUM})   # sunucu kendi kod sürümünü ekler
-        self.assertEqual(sorted(os.listdir(self.td)), ["20261125_090000_ab12_kare.json"])   # .tmp kalmaz
+        self.assertEqual(sorted(os.listdir(self.td)), ["20261125_090000_ab12_kare.json.gz"])   # .tmp kalmaz
+
+    def test_eski_sikistirilmamis_kopya_silinir(self):
+        open(os.path.join(self.td, "20261125_090000_ab12_kare.json"), "w").write("{}")
+        kod, r = post(self.base, "/api/testlog-kare", {"kareKimlik": "20261125_090000_ab12", "kareler": []})
+        self.assertEqual(sorted(os.listdir(self.td)), ["20261125_090000_ab12_kare.json.gz"])
 
     def test_gecersiz_reddedilir(self):
         for g in ({"kareKimlik": "20261125_090000_ab12", "kareler": {}}, {"kareKimlik": "../../x", "kareler": []},
@@ -1423,3 +1440,67 @@ class CihazTam(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SunucuEkran(unittest.TestCase):
+    """Ekran boyu (10.12): laboratuvar betiği IP ile kaydeder; test sayfası IP ya da monitör adıyla bulur; uydurma yok."""
+    def setUp(self):
+        self.base, self.kapat = basla()
+        self.addCleanup(self.kapat)
+
+    def ekran(self, sorgu=""):
+        with urllib.request.urlopen(self.base + "/api/ekran" + sorgu) as f:
+            return json.loads(f.read())["ekran"]
+
+    def test_bilinmiyorsa_bos(self):
+        self.assertIsNone(self.ekran("?ad=Generic%20PnP%20Monitor&w=1920&h=1080"))
+
+    def test_betik_kaydi_ip_ile_bulunur(self):
+        k, r = post(self.base, "/api/ekran-kayit", {"bilgisayar": "LAB-1", "monitorler": [
+            {"ad": "E2240", "mm": [477, 268], "px": [1920, 1080]}, {"ad": "27B2N3500J", "mm": [597, 336], "px": [2560, 1440]}]})
+        self.assertEqual((k, r["kaydedilen"]), (200, 2))
+        e = self.ekran("?w=1920&h=1080")
+        self.assertEqual((e["ad"], e["inc"], e["kaynak"]), ("E2240", 21.5, "bilgisayar"))
+        self.assertEqual(self.ekran("?w=2560&h=1440")["inc"], 27.0)
+        # çözünürlük ikisini de tutmuyorsa IP yetmez; ad da yoksa bilinmiyor
+        self.assertIsNone(self.ekran("?w=1366&h=768"))
+        # model tablosuna da girdi: adla bulunur
+        self.assertEqual(self.ekran("?ad=LG%20E2240&w=1366&h=768")["kaynak"], "model_edid")
+
+    def test_gecersiz_kayit_reddedilir(self):
+        self.assertEqual(post(self.base, "/api/ekran-kayit", {"monitorler": "x"})[0], 400)
+        _, r = post(self.base, "/api/ekran-kayit", {"monitorler": [{"ad": "X", "mm": [1, 1]}]})
+        self.assertEqual(r["kaydedilen"], 0)
+
+    def test_yonetici_inc_yazar_ve_sinir(self):
+        with unittest.mock.patch.dict(os.environ, {"DERSNABZI_ADMIN_KEY": "k"}):
+            server._ADMIN_KEY = None
+            self.addCleanup(setattr, server, "_ADMIN_KEY", None)
+            r = urllib.request.Request(self.base + "/api/admin/ekran", json.dumps({"ad": "DELL P2219H", "inc": "21,5"}).encode(),
+                                       {"Content-Type": "application/json", "X-Admin-Key": "k"})
+            with urllib.request.urlopen(r) as f:
+                self.assertEqual(f.status, 200)
+        e = self.ekran("?ad=DELL%20P2219H&w=1920&h=1080")
+        self.assertEqual((e["inc"], e["kaynak"]), (21.5, "model_yonetici"))
+        self.assertAlmostEqual(e["mm"][0], 476.1, delta=0.5)   # orandan
+        self.assertEqual(post(self.base, "/api/admin/ekran", {"ad": "X", "inc": 20})[0], 403)   # anahtarsız
+
+
+class EkranlarSaf(unittest.TestCase):
+    def test_genel_ad_tanitmaz(self):
+        self.assertIsNone(server.ekranlar.ad_anahtar("Generic PnP Monitor"))
+        self.assertEqual(server.ekranlar.ad_anahtar("lg e-2240"), "LGE2240")
+
+    def test_yonetici_degeri_betikle_ezilmez(self):
+        E = server.ekranlar.Ekranlar(os.path.join(tempfile.mkdtemp(), "e.json"))
+        E.model_yaz("ABC123", None, "yonetici", 24)
+        E.model_yaz("ABC123", [400, 300], "edid")
+        self.assertEqual(E.d["modeller"]["ABC123"]["inc"], 24)
+
+
+class EkranBoyuTemiz(unittest.TestCase):
+    def test_otomatik_kabul(self):
+        e = server.temiz_ekran_boyu({"yontem": "otomatik", "inc": 21.5, "pxMm": 4.03, "kaynak": "bilgisayar", "ad": "E2240"})
+        self.assertEqual((e["yontem"], e["inc"], e["kaynak"], e["ad"]), ("otomatik", 21.5, "bilgisayar", "E2240"))
+        self.assertIsNone(server.temiz_ekran_boyu({"yontem": "tahmin", "inc": 21.5}))
+        self.assertNotIn("ad", server.temiz_ekran_boyu({"yontem": "inc", "inc": 21.5, "ad": "X"}))

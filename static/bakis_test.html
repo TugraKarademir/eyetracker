@@ -473,10 +473,11 @@ async function start() {
   if (ACILIS) window.OlayGunlugu?.ekle("kameraMod", { istenen: GLK.kamera.istenen, gelen: `${st.width}x${st.height}@${GLK.kamera.frameRate ?? "?"}`, fark: ACILIS.karsi.fark, uyari: ACILIS.karsi.uyari, hata: ACILIS.karsi.hata || null, modSirasi: GLK.kamera.modSirasi });
   gaze = new GazeTracker(video, { onStatus: () => {} });
   gaze.onKirpKay = (p, neden) => window.OlayGunlugu?.ekle("kirpKay", { neden, x0: p.x0, y0: p.y0, cw: p.cw, ch: p.ch });
-  // Rehberli noktalar (kalibrasyon, kontrol, düzeltme) sürerken kırpma penceresi kıpırdamaz (örnekler tek geometride) ve her
-  // karede büyük göz kesiti (reB, eğitim için) alınır
+  // Rehberli noktalar (kalibrasyon, kontrol, düzeltme) sürerken kırpma penceresi kıpırdamaz (örnekler tek geometride).
+  // Büyük ve normalize göz kesiti (reB, reN; eğitim için): 10.12'den beri HEDEFİ BİLİNEN her karede (rehberli noktalar + bütün
+  // GazeLab aşamaları: izleme, baş turu, doğrulama); önceden yalnız rehberli noktalarda (etiketli karelerin %57'si)
   Object.defineProperty(gaze, "kirpDondur", { get: () => !!guide, configurable: true });
-  gaze.reBIste = () => !!guide;
+  gaze.reBIste = () => !!guide || !!GLK.cur;
   // kayıtlı kalibrasyon sahibi: ders bağlamında bu ders + öğrenci; tek başına testte "test" (önceki kişinin modeli yüklenmez)
   gaze.sahip = BAGLAM ? { ders: BAGLAM.ders, sid: BAGLAM.sid } : { ders: "test", sid: null };
   await gaze.load();
@@ -586,7 +587,7 @@ let CIHAZ_TAM = null;
 const GOMULU_ADIM = { ayar: "Kamera", bas: "Baş hareketi", profil: "Yüz tanıma", bakarak: "Noktalara bakış", duzeltme: "Tıklama", tiklama: "Tıklama",
                       gazelab: "Doğrulama", kontrol: "Son kontrol" };
 const GOMULU_KART = {
-  profil: ["Yüz tanıma", () => `Üç kısa adım var, her birinden önce 3-2-1 sayılır.<br>Önce <b>sarı noktaya</b> rahatça bakın. Sonra <b>gözlerinizi kapatın</b>, bip sesini duyunca açın.${MOBIL ? "" : "<br>En son başınızı <b>kameraya</b> çevirip kameraya bakın."}`],
+  profil: ["Yüz tanıma", () => `Üç kısa adım var, her birinden önce 3-2-1 sayılır.<br>Önce <b>sarı noktaya</b> rahatça bakın. Sonra <b>gözlerinizi kapatın</b>, ekran aydınlanınca açın.${MOBIL ? "" : "<br>En son başınızı <b>kameraya</b> çevirip kameraya bakın."}`],
   bas: ["Baş hareketi", "Sarı nokta çıkacak. <b>Gözünüz noktada kalsın</b>, başınızı yavaşça önce sağa-sola, sonra yukarı-aşağı çevirin.<br>Ne yapacağınız noktanın yanında yazar; yön değişince bip sesi gelir. <b>Tıklamayın.</b>"],
   bakarak: ["Noktalara bakış", "Sarı noktalar sırayla çıkacak. Her noktaya <b>bakın</b> ve nokta küçülene kadar gözünüzü üzerinde tutun.<br><b>Tıklamayın.</b> Başınızı oynatmadan yalnız gözünüzle takip edin."],
   duzeltme: ["Tıklama", "Sarı noktalar çıkacak. Her birine <b>bakın ve bir kez tıklayın</b>."],
@@ -880,7 +881,7 @@ function sesAc() {   // düğme tıklaması içinde çağrılmalı (tarayıcı o
   try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); tlog(`ses: ${audio.state}`); } catch (e) { tlog("ses açılamadı: " + e.message); }
 }
 function beep(f = 880, d = 0.35) {
-  // Yalnız ses (ekran yanıp sönmez: ışık uyarısı ışığa duyarlı epilepsiyi tetikleyebilir). Yumuşak sinüs tonu.
+  // Yumuşak sinüs tonu. Göz kapalı adımında ayrıca tek seferlik yumuşak ekran aydınlanması var (ekranParlat; yanıp sönme yok).
   try {
     if (!audio) return; audio.resume?.();
     const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
@@ -890,6 +891,25 @@ function beep(f = 880, d = 0.35) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const medOf = (arr, f) => { const v = arr.map(f).filter((z) => z != null && isFinite(z)); return v.length ? med(v) : null; };
+// 10.12 (kullanıcı kararı: laboratuvarda ses yok): göz kapalı adımının sonunda ekran TEK SEFER yumuşakça beyaza döner; ışık kapalı
+// göz kapağından hissedilir. Yanıp sönme yok (tek yavaş geçiş, tekrar yok: ışığa duyarlı epilepsi riski tekrarlı flaşlardadır).
+// Gözler açılınca (son kareler göz açık) ya da en çok PARLA.EN_COK_MS sonra yine yumuşakça kararır.
+const PARLA = { GECIS_MS: 400, EN_COK_MS: 3000, EN_AZ_MS: 700 };
+async function ekranParlat() {
+  const d = document.createElement("div");
+  d.style.cssText = `position:fixed;inset:0;z-index:50;background:#fff;opacity:0;transition:opacity ${PARLA.GECIS_MS}ms ease;pointer-events:none`;
+  document.body.append(d);
+  await sleep(30); d.style.opacity = "1";
+  const bas = performance.now();
+  let acik = false;
+  while (performance.now() - bas < PARLA.EN_COK_MS) {
+    await sleep(100);
+    const son = buf.slice(-3);
+    if (performance.now() - bas >= PARLA.EN_AZ_MS && son.length === 3 && son.every((b) => !b.blink && b.t > simdi() / 1000 - 1)) { acik = true; break; }
+  }
+  tlog(`göz kapalı adımı: ekran parladı, ${acik ? "gözler açıldı" : "göz açılması görülmedi"} (${Math.round(performance.now() - bas)} ms)`);
+  d.style.opacity = "0"; await sleep(PARLA.GECIS_MS); d.remove();
+}
 async function faceStep(text, sec, opts = {}) {
   camBusy = true;   // adım sürerken sayfaya tıklama kalibrasyona sayılmaz
   try { return await faceStepRun(text, sec, opts); } finally { camBusy = false; }
@@ -901,11 +921,23 @@ async function faceStepRun(text, sec, opts) {
   msg.innerHTML = `<div>${text}<br><span style="font-size:18px;opacity:.7">ölçülüyor…</span></div>`;
   if (opts.beepStart) beep(660);
   const t0 = buf.length ? buf[buf.length - 1].t : 0;
-  await sleep(sec * 1000);
+  // 10.12: adım yeterli yüz karesi toplanana kadar uzar (yavaş/GPU'suz bilgisayarda 2-3 sn'de 5'ten az kare geliyordu ve
+  // test "yüz profili alınamadı" diye duruyordu). Kareler kendi dizisinde birikir (buf yalnız son 8 sn'yi tutar).
+  const S = [], hedef = opts.minKare ?? PROFIL_HEDEF_KARE, enCok = (sec + PROFIL_EK_SN) * 1000, bas = performance.now();
+  let son = t0 + 0.4, uzadi = false;   // ilk 0.4 sn: tepki süresi
+  const topla = () => { for (const b of buf) if (b.t > son) { S.push(b); son = b.t; } };
+  while (true) {
+    await sleep(100); topla();
+    const gecen = performance.now() - bas;
+    if (gecen >= sec * 1000 && (S.length >= hedef || gecen >= enCok)) break;
+    if (gecen >= sec * 1000 && !uzadi) { uzadi = true; msg.innerHTML = `<div>${text}<br><span style="font-size:18px;opacity:.7">biraz daha…</span></div>`; }
+  }
+  if (uzadi) tlog(`yüz profili adımı uzatıldı: ${S.length} kare, ${((performance.now() - bas) / 1000).toFixed(1)} sn (hedef ${hedef} kare)`);
   beep();
+  if (opts.parla) await ekranParlat();
   $("#yuzDot").style.display = "none"; msg.classList.remove("ust");
   msg.style.display = "none";
-  return buf.filter((b) => b.t > t0 + 0.4);   // ilk 0.4 sn: tepki süresi
+  return S;
 }
 function summarize(S) {
   const bs = {};
@@ -1000,15 +1032,17 @@ function telefonKamera() {
 }
 // Yüz profili adımında gereken en az kare. 15 idi; yavaş cihazda (3 kare/sn) 3 sn'lik adım 6-8 kare toplayabiliyor.
 const PROFIL_MIN_KARE = 5;
+const PROFIL_HEDEF_KARE = 15;   // 10.12: adım bu kadar yüz karesi toplanana kadar uzar (en çok PROFIL_EK_SN saniye)
+const PROFIL_EK_SN = 6;
 async function faceProfile() {
   if (!gaze) return;
   tlog(`yüz profili başladı: nötr (2 sn), gözler kapalı (3 sn)${MOBIL ? " — telefon: kamera adımı yok, ön kamera üst kenarda kabul edilir" : ", başla kameraya dönme (2 sn)"}`);
   await hazirKarti("🙂 Yüz tanıma (yaklaşık 10 sn)",
     `Üç kısa adım var; her adımdan önce ekranda 3-2-1 sayılır:<br>
     1) <b>Sarı noktaya</b> rahat ve nötr bakın.<br>
-    2) <b>Gözlerinizi kapatın</b>; <b>bip sesini</b> duyunca açın.<br>
+    2) <b>Gözlerinizi kapatın</b>; <b>ekran aydınlanınca</b> (kapalı gözle de hissedilir) açın.<br>
     ${MOBIL ? "" : "3) Başınızı <b>kameraya</b> çevirip merceğe bakın.<br>"}
-    <span style="opacity:.75">Hoparlör sesinin açık olduğundan emin olun. Ekranda ışık yanıp sönmez; uyarı yalnız sestir.</span>`, "Hazırım");
+    <span style="opacity:.75">Ekran bir kez yumuşakça beyaza döner; yanıp sönme yoktur. Ses açıksa bip de duyulur.</span>`, "Hazırım");
   const DS = duyguOrnekle();
   let A, B, C;
   try {
@@ -1016,7 +1050,7 @@ async function faceProfile() {
     A = await faceStep("🙂 Sarı noktaya <b>rahat ve nötr</b> bakın<br>(yüzünüz noktaya dönük, ekrana düz oturun)", 2, { dot: true });
     DS.dur = true;
     kareAltBasla("profil_kapali");
-    B = await faceStep("😌 <b>Gözlerinizi kapatın</b><br>bip sesini duyunca açın", 3);
+    B = await faceStep("😌 <b>Gözlerinizi kapatın</b><br>ekran aydınlanınca açın", 3, { parla: true });
     kareAltBasla("profil_kamera");
     C = MOBIL ? [] : await faceStep("📷 <b>Yüzünüzü kameraya çevirin</b><br>(başınızı kameraya doğru döndürüp merceğe bakın)", 2);
   } finally { kareAltBitir(); }
@@ -1173,10 +1207,23 @@ function adimSatiri() {
   return `<div style="font-size:15px;color:#facc15">Adım ${i + 1} / ${ADIMLAR.length} · ${adimAd(adimSimdi)}</div>` +
     (s ? `<div style="font-size:14px;opacity:.7;margin-top:-10px">Sırada: ${adimAd(s)} — ${adimAcik(s)}</div>` : "");
 }
+// 10.12 (kullanıcı kararı): kamera ayarından sonra ve kalibrasyonun ara kartlarında "oturuşunuzu değiştirmeyin" uyarısı. Kart açıkken
+// uzaklık kamera ayarındakinden HAREKETSIZ.ORAN'dan fazla saparsa ya da yüz görünmezse canlı uyarı çıkar (insanlar kartlarda geriye
+// yaslanıp öne eğiliyordu). Isı testi kartında gösterilmez.
+const HAREKETSIZ = { ORAN: 0.15, ARALIK_MS: 300, YUZ_SN: 1 };
+const HAREKETSIZ_METIN = "🧍 <b>Oturuşunuzu değiştirmeyin:</b> ekrana yaklaşmayın, uzaklaşmayın, sandalyeyi oynatmayın. Kamera ayarındaki yerinizde kalın.";
+function hareketsizDurum() {   // { yuz: bool, sapma: oran|null } — ölçüm yoksa sapma null (uyarı uydurulmaz)
+  const l = gaze?.latest, ref = GLK.ayar?.uzaklik;
+  const yuz = !!l && performance.now() / 1000 - (l.t ?? -1e9) < HAREKETSIZ.YUZ_SN;
+  const d = l?.pose3?.dist;   // kamera ayarındaki uzaklık da aynı kaynaktan (pose3.dist, cm)
+  return { yuz, sapma: yuz && Number.isFinite(d) && Number.isFinite(ref) && ref > 0 ? (d - ref) / ref : null };
+}
 function hazirKarti(baslik, metin, dugme = "Başla") {   // 09.12: düğme yazısı verilmezse "Başla" ("undefined" yazıyordu)
   if (GOMULU && GOMULU_KART[adimSimdi]) {   // gömülü: aynı kart, sade talimat (sayı ve yöntem adı yok)
     const [b, m] = GOMULU_KART[adimSimdi]; baslik = b; metin = typeof m === "function" ? m() : m; dugme = "Başla";
   }
+  const uyar = adimSimdi !== "isi";
+  if (uyar) metin += `<div style="margin-top:12px;font-size:17px;color:#facc15">${HAREKETSIZ_METIN}</div><div id="hareketsizCanli" style="font-size:17px;color:#f87171;min-height:1.4em"></div>`;
   return new Promise((ok) => {
     const k = document.createElement("div"); k.id = "hazirKart"; k.className = "kaydirKart";
     Object.assign(k.style, { position: "fixed", inset: "0", zIndex: "19", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px",
@@ -1184,7 +1231,16 @@ function hazirKarti(baslik, metin, dugme = "Başla") {   // 09.12: düğme yazı
     k.innerHTML = `${adimSatiri()}<div style="font-size:26px">${baslik}</div><div style="max-width:640px;line-height:1.5;opacity:.9">${metin}</div>
       <button style="font:inherit;font-size:22px;padding:12px 30px;border-radius:12px;border:2px solid #facc15;background:#1c2633;color:#facc15;cursor:pointer">${dugme}</button>`;
     document.body.append(k);
-    k.querySelector("button").onclick = (e) => { e.stopPropagation(); k.remove(); setTimeout(ok, 400); };
+    let iz = null, uyardi = false;
+    if (uyar) iz = setInterval(() => {
+      const h = hareketsizDurum(), el = k.querySelector("#hareketsizCanli"); if (!el) return;
+      const m = !h.yuz ? "Yüzünüz görünmüyor: kameranın karşısına dönün." : h.sapma == null ? ""
+        : h.sapma > HAREKETSIZ.ORAN ? "Ekrandan uzaklaştınız: biraz öne, kamera ayarındaki yerinize gelin."
+        : h.sapma < -HAREKETSIZ.ORAN ? "Ekrana yaklaştınız: biraz geri, kamera ayarındaki yerinize gelin." : "";
+      if (m && !uyardi) { uyardi = true; tlog(`HAREKET UYARISI (${adimSimdi || "kart"}): ${m}${h.sapma != null ? ` (uzaklık sapması %${Math.round(100 * h.sapma)})` : ""}`); }
+      el.textContent = m;
+    }, HAREKETSIZ.ARALIK_MS);
+    k.querySelector("button").onclick = (e) => { e.stopPropagation(); if (iz) clearInterval(iz); k.remove(); setTimeout(ok, 400); };
   });
 }
 // ---- Ekran tonu (09.12.2026, kullanıcı kararı): kalibrasyon ve ders aynı koyu tonda; ders sayfası koyu temaya sabit.
@@ -1615,7 +1671,9 @@ function tanı() {
            araToplamMs: n ? Math.round(((d.toplamMs || 0) - (o.toplamMs || 0)) / n) : null,                // ana iş parçacığında kare işleme, kare başına
            // yalnız işçi (Web Worker) yolunda: kare yakalama → sonuç gecikmesi ve işçi meşgulken atlanan kare
            araGecikmeMs: d.isci && (d.gecikmeN || 0) > (o.gecikmeN || 0) ? Math.round(((d.gecikmeMs || 0) - (o.gecikmeMs || 0)) / ((d.gecikmeN || 0) - (o.gecikmeN || 0))) : null,
-           araAtlanan: d.isci ? (d.atlanan || 0) - (o.atlanan || 0) : null };
+           araAtlanan: d.isci ? (d.atlanan || 0) - (o.atlanan || 0) : null,
+           // 10.12: eğitim göz kesitleri (büyük + normalize), kesit alınan kare başına ms (ana iş parçacığı; toplamın içinde)
+           araKesitMs: (d.kesitN || 0) > (o.kesitN || 0) ? Math.round(((d.kesitMs || 0) - (o.kesitMs || 0)) / ((d.kesitN || 0) - (o.kesitN || 0))) : null };
 }
 // Kamera karesinin ortalama parlaklığı (0-255): yüz bulunamıyorsa en sık sebep karanlık
 const parlakCv = document.createElement("canvas"); parlakCv.width = 32; parlakCv.height = 18;
@@ -1663,7 +1721,7 @@ function tanıBaslat() {
     } else if (ilk || kotu || x.araHata || taniAtlanan.aralik) {   // atlanan sayaçlar bekliyorsa yüz dönünce de bir satır yazılır
       const a = taniAtlanan, ek = a.aralik ? taniAtlananMetin(a) : "";
       taniSonSatir = performance.now(); taniAtlanan = { aralik: 0, kare: 0, yuz: 0, hata: 0 };
-      tlog(`[tanı] son 5 sn: ${x.araKare} kare işlendi (kamera ${x.araKamera ?? "?"} kare gönderdi), yüz ${x.araYuz}, hata ${x.araHata}${x.sonHata ? ` (son hata: ${x.sonHata})` : ""} | işleme ${x.araIslemeMs ?? "-"} ms MediaPipe / ${x.araToplamMs ?? "-"} ms toplam${x.isci ? ` / işçi gecikmesi ${x.araGecikmeMs ?? "-"} ms, atlanan ${x.araAtlanan}` : ""} | ${x.delegate} (${x.isci ? "İşçi" : "Ana"})${x.gpuHata ? ` (GPU açılamadı: ${x.gpuHata})` : ""}, video ${x.video}, parlaklık ${parlak ?? "-"}/255${kamYavasMi(x) ? " | ⚠ KAMERA YAVAŞ" : ""}${islemYavasMi(x) ? ((x.isci ? Math.max(x.araIslemeMs ?? 99, x.araToplamMs ?? 99) : x.araToplamMs ?? 99) < 40 ? " | ⚠ KARE ATLANIYOR (işleme hızlı: sayfa arka planda ya da tarayıcı kısıyor)" : " | ⚠ İŞLEME YAVAŞ") : ""} | sayfa ${document.visibilityState}${document.hasFocus() ? "" : ", odak yok"}${kamAyarMetni()}${ek}`, { ...x, parlak, kameraAyar: kamAyar(), ...(a.aralik ? { atlananAralik: a } : {}) });
+      tlog(`[tanı] son 5 sn: ${x.araKare} kare işlendi (kamera ${x.araKamera ?? "?"} kare gönderdi), yüz ${x.araYuz}, hata ${x.araHata}${x.sonHata ? ` (son hata: ${x.sonHata})` : ""} | işleme ${x.araIslemeMs ?? "-"} ms MediaPipe / ${x.araToplamMs ?? "-"} ms toplam${x.araKesitMs != null ? ` (göz kesitleri ${x.araKesitMs} ms)` : ""}${x.isci ? ` / işçi gecikmesi ${x.araGecikmeMs ?? "-"} ms, atlanan ${x.araAtlanan}` : ""} | ${x.delegate} (${x.isci ? "İşçi" : "Ana"})${x.gpuHata ? ` (GPU açılamadı: ${x.gpuHata})` : ""}, video ${x.video}, parlaklık ${parlak ?? "-"}/255${kamYavasMi(x) ? " | ⚠ KAMERA YAVAŞ" : ""}${islemYavasMi(x) ? ((x.isci ? Math.max(x.araIslemeMs ?? 99, x.araToplamMs ?? 99) : x.araToplamMs ?? 99) < 40 ? " | ⚠ KARE ATLANIYOR (işleme hızlı: sayfa arka planda ya da tarayıcı kısıyor)" : " | ⚠ İŞLEME YAVAŞ") : ""} | sayfa ${document.visibilityState}${document.hasFocus() ? "" : ", odak yok"}${kamAyarMetni()}${ek}`, { ...x, parlak, kameraAyar: kamAyar(), ...(a.aralik ? { atlananAralik: a } : {}) });
     }
     kotuSay = (!x.araKare || oran < 0.3) ? kotuSay + 1 : 0;
     if (kotuSay >= 2) {
@@ -2377,16 +2435,18 @@ async function kameraAyari() {
       <select id="ayarKamTur" style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit">
         <option value="">Tür seçin</option>${Object.entries(KAMTUR_AD).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center">📏 Ekranınızın boyutu: <span id="ayarEkranUyari" style="color:#f59e0b">(kartla ölçün ya da seçin)</span>
-      <button id="kartAc" style="font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit;cursor:pointer">💳 Kartla ölç</button> ya da
+      <button id="ekranOtoBtn" style="display:none;font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #22c55e;background:#1c2633;color:#22c55e;cursor:pointer">🖥 Otomatik bul</button>
+      <span id="ekranElle" style="display:contents"><button id="kartAc" style="font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit;cursor:pointer">💳 Kartla ölç</button> ya da
       <select id="ayarInc" style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit">
-        <option value="">İnç seçin</option>${EkranBoyu.INC_LISTE.map((v) => `<option value="${v}">${String(v).replace(".", ",")} inç</option>`).join("")}<option value="bilmiyorum">Bilmiyorum</option></select>
+        <option value="">İnç seçin</option>${EkranBoyu.INC_LISTE.map((v) => `<option value="${v}">${String(v).replace(".", ",")} inç</option>`).join("")}<option value="bilmiyorum">Bilmiyorum</option></select></span>
       <b id="ayarEkranSonuc" style="color:#22c55e"></b></div>
     <div id="kartPanel" style="display:none;flex-direction:column;align-items:center;gap:10px">
       <div style="max-width:620px;opacity:.85">Kimlik, banka ya da öğrenci kartınızı (standart boy) ekrana <b>dayayın</b>. Kaydırıcıyla çerçeveyi kartın boyuna getirin: kenarlar tam üst üste gelsin.</div>
       <div id="kartKutu" style="border:2px solid #facc15;background:rgba(250,204,21,.08);box-sizing:border-box"></div>
       <input id="kartGen" type="range" min="120" max="900" step="0.5" style="width:min(520px,80vw)">
       <div style="display:flex;gap:8px"><button id="kartTamam" style="font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit;cursor:pointer;border-color:#22c55e;color:#22c55e">✓ Kartla aynı boyda</button><button id="kartIptal" style="font:inherit;padding:4px 10px;border-radius:8px;border:1px solid #3a4756;background:#1c2633;color:inherit;cursor:pointer">Vazgeç</button></div></div>
-    <button id="ayarTamam" disabled style="font:inherit;font-size:20px;padding:10px 28px;border-radius:12px;border:2px solid #facc15;background:#1c2633;color:#facc15;cursor:pointer;opacity:.5">Kalibrasyona geç</button>`;
+    <button id="ayarTamam" disabled style="font:inherit;font-size:20px;padding:10px 28px;border-radius:12px;border:2px solid #facc15;background:#1c2633;color:#facc15;cursor:pointer;opacity:.5">Kalibrasyona geç</button>
+    <div style="font-size:16px;color:#facc15;max-width:620px;text-align:center">🧍 Şimdiki oturuşunuzu test bitene kadar koruyun: ekrana yaklaşmayın, uzaklaşmayın.</div>`;
   document.body.append(K);
   // ---- kamera konumu: aynı kamerada önceki seçim hazır gelir ----
   try { const ky = JSON.parse(localStorage.getItem(kamYerAnahtar(track?.label)) || "null");
@@ -2394,19 +2454,36 @@ async function kameraAyari() {
     if (ky && KAMTUR_AD[ky.tur]) K.querySelector("#ayarKamTur").value = ky.tur; } catch {}
   // ---- ekran boyutu: kart (kesin) ya da inç / bilmiyorum; aynı çözünürlükte önceki ölçüm tarayıcıda saklıysa hazır gelir ----
   const ekSw = screen.width, ekSh = screen.height;
-  let kartSonuc = null, incSec = "", ekKaynak = "bu_oturum";
+  let kartSonuc = null, incSec = "", ekKaynak = "bu_oturum", otoSonuc = null;
   try {
     const o = JSON.parse(localStorage.getItem(EkranBoyu.saklaAnahtar(ekSw, ekSh)) || "null");
     if (o && (o.pxMm || o.inc)) {
       kartSonuc = o.pxMm ? EkranBoyu.kartHesap(o.kartGenPx, ekSw, ekSh) : null; incSec = o.inc ? String(o.inc) : ""; ekKaynak = "kayitli";
     }
   } catch {}
-  const ekranKayit = () => EkranBoyu.kayit({ kart: kartSonuc, inc: incSec && incSec !== "bilmiyorum" ? +incSec : null, bilmiyorum: incSec === "bilmiyorum",
+  const ekranKayit = () => EkranBoyu.kayit({ oto: otoSonuc, kart: kartSonuc, inc: incSec && incSec !== "bilmiyorum" ? +incSec : null, bilmiyorum: incSec === "bilmiyorum",
                                              sw: ekSw, sh: ekSh, dpr: devicePixelRatio, kaynak: ekKaynak });
   const ekranGoster = () => {
-    const e = ekranKayit(); K.querySelector("#ayarEkranSonuc").textContent = e ? `${EkranBoyu.metin(e)}${ekKaynak === "kayitli" ? " · önceki ölçüm" : ""}` : "";
+    const e = ekranKayit(); K.querySelector("#ayarEkranSonuc").textContent = e ? `${EkranBoyu.metin(e)}${ekKaynak === "kayitli" && !otoSonuc ? " · önceki ölçüm" : ""}` : "";
     K.querySelector("#ayarInc").value = incSec;
+    K.querySelector("#ekranElle").style.display = otoSonuc ? "none" : "contents";   // otomatik bulunduysa elle ölçüm gizlenir
   };
+  // ---- 10.12: ekran boyu otomatik (laboratuvar betiği kaydı → IP; Chrome/Edge'de izinle monitör adı). Firefox'ta yalnız betik kaydı ----
+  const otoDene = async (izinIste) => {
+    let izinDurumu = null;
+    try { izinDurumu = (await navigator.permissions.query({ name: "window-management" })).state; } catch {}
+    const s = await EkranBoyu.otoBul({ sw: ekSw, sh: ekSh, dpr: devicePixelRatio, izinDurumu, izinIste,
+      getir: (u) => fetch(u, { cache: "no-store" }).then((r) => r.json()),
+      ekranlar: typeof window.getScreenDetails === "function" ? () => window.getScreenDetails() : null });
+    if (s.ekran) { otoSonuc = s.ekran; ekranGoster(); tlog(`EKRAN BOYU otomatik: ${s.ekran.inc} inç (${s.ekran.kaynak}${s.ekran.ad ? `, ${s.ekran.ad}` : ""})`); }
+    else if (izinIste) {
+      K.querySelector("#ayarEkranSonuc").textContent = s.ad ? `"${s.ad}" tanınmadı; kartla ölçün ya da seçin` : "bulunamadı; kartla ölçün ya da seçin";
+      tlog(`EKRAN BOYU otomatik bulunamadı${s.ad ? ` (monitör adı: ${s.ad})` : ""}`);
+    }
+    K.querySelector("#ekranOtoBtn").style.display = !otoSonuc && typeof window.getScreenDetails === "function" && !izinIste ? "" : "none";
+  };
+  K.querySelector("#ekranOtoBtn").onclick = (e) => { e.stopPropagation(); otoDene(true); };
+  otoDene(false);
   const kartBoy = (w) => { const k = K.querySelector("#kartKutu"), mm = w / EkranBoyu.KART_MM[0];
     k.style.width = `${w}px`; k.style.height = `${w * EkranBoyu.KART_MM[1] / EkranBoyu.KART_MM[0]}px`; k.style.borderRadius = `${3.18 * mm}px`; };
   const kartPanel = (ac) => { K.querySelector("#kartPanel").style.display = ac ? "flex" : "none"; K.querySelector("#ayarCv").style.display = ac ? "none" : ""; };
@@ -2490,7 +2567,7 @@ async function kameraAyari() {
   { const ko = K.querySelector("#ayarKamYer").value, tu = K.querySelector("#ayarKamTur").value;
     KAMERA_YERI = KAMYER_AD[ko] && KAMTUR_AD[tu] ? { konum: ko, tur: tu, kaynak: "beyan" } : null;
     if (KAMERA_YERI) try { localStorage.setItem(kamYerAnahtar(track?.label), JSON.stringify({ konum: ko, tur: tu })); } catch {} }
-  if (EKRAN_BOYU && EKRAN_BOYU.yontem !== "bilmiyorum") {
+  if (EKRAN_BOYU && !["bilmiyorum", "otomatik"].includes(EKRAN_BOYU.yontem)) {   // otomatik her testte yeniden bulunur
     try { localStorage.setItem(EkranBoyu.saklaAnahtar(ekSw, ekSh), JSON.stringify({ kartGenPx: EKRAN_BOYU.kartGenPx, pxMm: EKRAN_BOYU.pxMm, inc: EKRAN_BOYU.inc })); } catch {}
   }
   bitti = true; K.remove(); kareAltBitir();

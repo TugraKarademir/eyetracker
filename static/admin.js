@@ -851,6 +851,13 @@ async function viewOgrenci([code, sid], live) {
   ac(SEKMELER.some(([k]) => k === OGR.sekme) ? OGR.sekme : "kalite");
 }
 
+function bakisOlayHtml(b) {
+  if (!b) return YOK;
+  if (b.hata) return `<span class="yok">okunamadı</span>`;
+  if (!b.fiks) return `${YOK} <span class="muted small">(${b.nokta} bakış noktası)</span>`;
+  return `${b.fiks_dk} fiksasyon/dk · medyan ${b.fiks_ms} ms · sürenin %${b.fiks_pay}'i · ${b.sicrama} sıçrama (medyan ${b.sicrama_px ?? "–"} px)
+    <span class="muted small">(${b.sure_dk} dk, ${b.nokta} nokta, ~${b.hz ?? "?"} tahmin/sn)</span>`;
+}
 function basHtml(b) {   // 09.12: baş uyarıları (yonetim.bas_ozet); değer yoksa "veri yok"
   if (!b) return YOK;
   const f = b.fark || {}, d = (v, u) => (v == null ? "?" : `${v}${u}`);
@@ -871,11 +878,13 @@ function sekmeKalite(el, G, esik) {
       ${satir(ip("Örnekleme", ACK.hz), ol(K.hz, kal.length, (v) => fix1(v) + " Hz", "kalibreli örnek"))}
       ${satir(ip("Son kalibrasyon hatası", ACK.kalHata), val(K.kal_hata, (v) => Math.round(v) + " px"))}
       ${satir(ip("Kalibrasyon sayısı", "Bu derste ders sayfasından kaydedilen kalibrasyon raporu sayısı (aşağıdaki tablo)."), String(kalRows.length))}
+      ${satir(ip("Fiksasyon / sıçrama (yaklaşık)", "Ders karelerindeki bakış tahmininden. Fiksasyon: bakış en az 200 ms boyunca 150 px'lik kutuda kaldı (I-DT). Sıçrama: art arda iki fiksasyon arası geçiş; px = merkezler arası uzaklığın medyanı. Bakış tahmini ~6-12 kare/sn ve hatası ~100 px olduğu için gerçek sakkadlar ölçülemez; değerler karşılaştırma içindir."), bakisOlayHtml(o.bakis_olay))}
       ${satir(ip("Baş uyarıları", "Yüz görülen ders örneklerinden (sekme görünürken). Alan dışı: baş, kalibrasyonda öğrenilen ekran alanının dışına taşıyor (09.12'den önceki derslerde kaydedilmez). Sapma: kalibrasyondaki baş duruşuna göre mutlak farkın medyanı; yaw/pitch derece, uzaklık cm."), basHtml(o.bas))}
     </dl>
     <div class="note">${esikNotu(esik)}${K.kal_hata == null && K.not === "iyi" ? " <b>Bu öğrencide kalibrasyon hatası kaydı yok; “iyi” notu hata koşuluna bakılmadan verildi.</b>" : ""}
       Bakış pencere içinde: iyi kalibreli örneklerdeki tam ekran bakış noktalarından pencere sınırı (0–1) içinde kalanların payı.
-      Baş uyarıları: dersin 2 sn'lik ham ölçümlerinden; ölçüm yoksa “veri yok”.</div></div>
+      Baş uyarıları: dersin 2 sn'lik ham ölçümlerinden; ölçüm yoksa “veri yok”.
+      Fiksasyon/sıçrama: ders karelerindeki bakış tahmininden YAKLAŞIK; kare hızı düşük ve tahmin hatası ~100 px olduğu için tek tek sakkad ölçülmez.</div></div>
     <div class="card"><h3>Kalibrasyonlar</h3>${kalRows.length ? `<div class="tbl"><table id="oKalTbl">
       <tr>${KAL_SUTUN.map(([t, a]) => thIp(t, a)).join("")}</tr>
       ${kalRows.map((k) => { const r = k.report && typeof k.report === "object" ? k.report : {}; const num = (v) => (typeof v === "number" ? v : null);
@@ -1227,6 +1236,7 @@ function kameraIsikHtml(k) {
       ${satir(ip("Kırpma kayması", "Kamera karesinden yüz için kırpılan alanın kaydırılma sayısı, nedene göre (nedenler aşağıdaki notta)."), kay.length ? kay.map(([n, v]) => `${esc(n)} ${v}`).join(", ") : "0")}
       ${satir(ip("Yüz bulunamayan kare (dakikalık)", "Her dakikada işlenen karelerden yüz bulunamayanların yüzdesi (dakikada bir kayıt)."), yz.length ? `${yz.map((v) => `%${Math.round(v)}`).join(", ")}` : YOK)}
       ${satir(ip("Konum düzeltmesi", "Öğrencinin konumu değişince yapılan kontrol noktası ölçümü: kaç kez yapıldı, düzeltmeden önce ölçülen hata (px), kaç kez atlandı, kaç ölçek uygulanmadı."), `${k.konumSonuc.length ? `${k.konumSonuc.length} kez · önceki hata ${k.konumSonuc.map((r) => r.once == null ? "?" : `${r.once} px`).join(", ")}` : "0"}${k.konumAtlandi ? ` · ${k.konumAtlandi} kez atlandı (öğrenci başlatmadı)` : ""}${k.konumSonuc.some((r) => r.olcek?.reddedildi) ? ` · ${k.konumSonuc.filter((r) => r.olcek?.reddedildi).length} ölçek makul olmadığı için uygulanmadı` : ""}`)}
+      ${satir(ip("Dikkat sorusu", "Ders sırasında birkaç dakikada bir sorulan 'az önce aklınız dersteydi mi?' sorusu (öğrencinin kendi beyanı; 10.12'den önceki derslerde yok). Cevapsız: 20 sn içinde cevap gelmedi."), k.dikkatSoru?.sorulan ? `${k.dikkatSoru.sorulan} soru · evet ${k.dikkatSoru.evet} · hayır ${k.dikkatSoru.hayir} · cevapsız ${k.dikkatSoru.cevapsiz}` : YOK)}
     </dl><div class="note">Ders sayfasının olay günlüğünden. Işık uyarısı: yüz parlaklığı referansın altına düştü (referans dersin ilk 20 sn'si; 09.12 testlerinde beyaz bölümden). Kırpma kayması nedenleri: yuz (yüz bulundu), kay (pencere kaydı), boy (boyut değişti), tam (tam kareye döndü).</div>`;
 }
 
@@ -1360,6 +1370,46 @@ async function viewKatilimcilar(_p, live) {
   };
 }
 
+// ---------------------------------------------------------------- ekranlar (10.12)
+// Bakış testi ekran boyunu öğrenciye ölçtürmeden bulur: (1) laboratuvar betiğinin bilgisayar kaydı (IP), (2) monitör adı → bu tablo.
+async function viewEkranlar(_p, live) {
+  const E = await aapi("ekranlar");
+  if (!live()) return;
+  const virgul = (v) => (v == null ? "—" : String(v).replace(".", ","));
+  const KAYNAK = { edid: "monitörün kendisi (betik)", yonetici: "elle yazıldı" };
+  APP.innerHTML = `
+    <div class="head"><h1>Ekranlar</h1><div class="muted small">Bakış testi ekran boyunu önce buradan arar; bulursa öğrenciye kart ya da inç sorulmaz. Bulamazsa kart/inç adımı yedek olarak çıkar.</div></div>
+    <div class="card"><h3>Laboratuvar bilgisayarları (${E.bilgisayarlar.length})</h3>${E.bilgisayarlar.length ? `<div class="tbl"><table>
+      <tr><th>IP</th><th>Bilgisayar</th><th>Monitör</th><th>Boy</th><th>Çözünürlük</th><th>Kayıt</th></tr>
+      ${E.bilgisayarlar.flatMap((b) => b.monitorler.map((m, i) => `<tr><td>${i ? "" : esc(b.ip)}</td><td>${i ? "" : esc(b.bilgisayar || "—")}</td><td>${esc(m.ad || "—")}</td>
+        <td class="num">${virgul(m.inc)} inç (${m.mm.map(Math.round).join(" × ")} mm)</td><td class="num">${m.px ? m.px.join("×") : "—"}</td><td class="num">${i ? "" : tarih(b.t)}</td></tr>`)).join("")}</table></div>`
+      : '<p class="muted">Henüz kayıt yok.</p>'}
+      <div class="note">Her laboratuvar bilgisayarında bir kez: <code>powershell -ExecutionPolicy Bypass -File araclar\ekran_kaydet.ps1 -Sunucu http://&lt;sunucu&gt;:8030</code> (yönetici yetkisi gerekmez). Monitör değişirse yeniden çalıştırın.</div></div>
+    <div class="card"><h3>Monitör modelleri (${E.modeller.length})</h3>
+      <form class="filters" id="ekF"><div class="grow"><label for="ekAd">Monitör adı</label><input id="ekAd" maxlength="60" required autocomplete="off" placeholder="ör. DELL P2219H"></div>
+        <div><label for="ekInc">İnç</label><input id="ekInc" maxlength="5" required autocomplete="off" placeholder="21,5" style="width:6em"></div>
+        <div><button class="btn primary">Kaydet</button></div><div class="error" id="ekErr" style="flex-basis:100%"></div></form>
+      ${E.modeller.length ? `<div class="tbl"><table><tr><th>Ad</th><th>Boy</th><th>Kaynak</th><th></th></tr>
+      ${E.modeller.map((m) => `<tr><td><b>${esc(m.ad)}</b></td><td class="num">${virgul(m.inc)} inç${m.mm ? ` (${m.mm.map(Math.round).join(" × ")} mm)` : ""}</td>
+        <td>${esc(KAYNAK[m.kaynak] || m.kaynak)}</td><td><button class="btn" data-sil="${esc(m.ad)}">Sil</button></td></tr>`).join("")}</table></div>` : '<p class="muted">Henüz model yok.</p>'}
+      <div class="note">Chrome/Edge'de öğrenci "İzin ver" derse tarayıcı monitörün adını verir; ad bu tabloda varsa boy buradan gelir.</div></div>
+    <div class="card"><h3>Tanınmayan monitör adları (${E.bilinmeyen.length})</h3>${E.bilinmeyen.length ? `<div class="tbl"><table><tr><th>Ad</th><th>Kaç kez</th><th></th></tr>
+      ${E.bilinmeyen.map((u) => `<tr><td>${esc(u.ad)}</td><td class="num">${u.n}</td><td><button class="btn" data-yaz="${esc(u.ad)}">Boyunu yaz</button></td></tr>`).join("")}</table></div>`
+      : '<p class="muted">Yok.</p>'}<div class="note">Tarayıcının verdiği ama tabloda olmayan adlar. Boyunu bir kez yazınca sonraki testlerde otomatik bulunur.</div></div>`;
+  $("#ekF").onsubmit = async (e) => {
+    e.preventDefault();
+    try { await aapi("ekran", { ad: $("#ekAd").value.trim(), inc: $("#ekInc").value.trim() }); toast("Kaydedildi"); route(); }
+    catch (err) { if (!(err instanceof Yetkisiz)) $("#ekErr").textContent = err.message; }
+  };
+  APP.querySelectorAll("[data-yaz]").forEach((b) => { b.onclick = () => { $("#ekAd").value = b.dataset.yaz; $("#ekInc").focus(); }; });
+  APP.querySelectorAll("[data-sil]").forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm(`${b.dataset.sil} silinsin mi?`)) return;
+      try { await aapi("ekran", { ad: b.dataset.sil, sil: true }); route(); } catch (err) { if (!(err instanceof Yetkisiz)) toast(err.message); }
+    };
+  });
+}
+
 // ---------------------------------------------------------------- öğretmenler
 // Öğretmen girişi henüz yok: burada eklenen öğretmenler ders başlatma formunda listeden seçilir.
 async function viewOgretmenler(_p, live) {
@@ -1436,7 +1486,8 @@ async function viewDerin(_p, live) {
     <div class="head"><h1>Derin öğrenme</h1><div class="muted small">Bakış tahmini için toplanan etiketli veri, eksikleri ve başlangıç yolu.
       Bütün sayılar sunucudaki kayıtlardan sayılır (test_kayitlari/). Kamera görüntüsü yoktur; yüz noktaları, göz kesitleri ve baş duruşu sayısal olarak saklanır.</div></div>
     <div class="card"><h3>Özet</h3><dl class="ozet ozet-gen">
-      ${satir(ip("Öğrenci kaydı", "Kare kaydı olan bakış testlerinin ders + öğrenci kimliğine göre sayısı. Katılımcı kodu girilmediyse aynı kişinin farklı derslerdeki kayıtları birleştirilemez; gerçek kişi sayısı bundan az olabilir."), `${sayi(kayit)} <span class="muted small">(katılımcı kodlu: ${sayi(kodlu)})</span>`)}
+      ${satir(ip("Öğrenci kaydı", "Kare kaydı olan bakış testlerinin ders + öğrenci kimliğine göre sayısı. KİŞİ SAYISI DEĞİLDİR: aynı kişi her derse yeniden katıldığında yeni kayıt açılır; katılımcı kodu girilmedikçe kayıtlar birleştirilemez."), `${sayi(kayit)} <span class="muted small">(katılımcı kodlu: ${sayi(kodlu)})</span>`)}
+      ${satir(ip("Farklı ad", "Kayıtlardaki farklı öğrenci adları (büyük/küçük harf birleştirilir). 'Katılımcı 3', '1' gibi genel adlar kimseyi tanıtmadığı için ayrı sayılır. Aynı kişi farklı yazımla (ör. ad / ad soyad) birden çok sayılabilir; farklı kişiler aynı adla tek sayılabilir. Gerçek kişi sayısı kayıtlardan kesin çıkarılamaz."), `${sayi(O.farkli_ad)} <span class="muted small">+ genel adlı ${sayi(O.genel_ad)} kayıt (kaç kişi olduğu bilinmiyor)</span>`)}
       ${satir(ip("Bakış testi (kare kayıtlı)", "Kare başına kaydı olan test sayısı; biten = sonuç ekranına ulaşıp GazeLab doğruluğu olan."), `${sayi(O.test)} <span class="muted small">(biten ${sayi(O.test_biten)})</span>`)}
       ${satir(ip("Etiketli kare", "Hedefi bilinen kare: öğrenci bilinen bir noktaya bakıyor, tıklıyor ya da hareketli noktayı izliyor."), `${sayi(O.etiketli)} <span class="muted small">/ ${sayi(O.kare)} kare · ${gunler}</span>`)}
       ${satir(ip("Kare hızı", "Test başına etiketli karelerin ardışık aralıklarından (medyan); testlerin medyanı."), O.hz_medyan == null ? YOK : O.hz_medyan + " kare/sn")}
@@ -1446,12 +1497,12 @@ async function viewDerin(_p, live) {
     </dl></div>
     <div class="card"><h3>Yeterli mi?</h3>
       <div class="tbl"><table><tr><th>Veri seti</th><th class="num">Kişi</th><th class="num">Etiketli kare</th><th>Not</th></tr>
-        <tr><td><b>Bizim veri</b></td><td class="num">≤ ${sayi(kayit)} <span class="muted small">kayıt</span></td><td class="num">${sayi(O.etiketli)}</td><td class="small">webcam; laboratuvar ve sınıf bilgisayarları; görüntü yok, sayısal öznitelikler</td></tr>
+        <tr><td><b>Bizim veri</b></td><td class="num">? <span class="muted small">(${sayi(kayit)} kayıt, ${sayi(O.farkli_ad)} farklı ad)</span></td><td class="num">${sayi(O.etiketli)}</td><td class="small">webcam; laboratuvar ve sınıf bilgisayarları; görüntü yok, sayısal öznitelikler</td></tr>
         ${V.referans.map((r) => `<tr><td>${esc(r.ad)}</td><td class="num">${sayi(r.kisi)}</td><td class="num">${sayi(r.kare)}</td><td class="muted small">${esc(r.not)}</td></tr>`).join("")}
       </table></div>
       <ul class="small" style="line-height:1.7">
         <li>${durum(false, `<b>Sıfırdan model eğitmek:</b> kişiden bağımsız modeller yüzlerce–binlerce kişiyle eğitiliyor (en küçük açık veri seti ${esc(enAz.ad)}: ${enAz.kisi} kişi, ${sayi(enAz.kare)} kare). Asıl sınır kare değil, kişi sayısı.`)}</li>
-        <li>${durum(kayit >= E.alt && kodlu >= E.alt, `<b>Ön-eğitimli modeli bizim veriyle uyarlamak:</b> kaba başlangıç eşiği ${E.alt}–${E.ust} kişi (${esc(E.not)}). Bizde ${kayit} kayıt var; katılımcı kodu olmadığı için gerçek kişi sayısı bilinmiyor.`)}</li>
+        <li>${durum(kayit >= E.alt && kodlu >= E.alt, `<b>Kendi modelimizi kişiden bağımsız eğitmek:</b> kaba başlangıç eşiği ${E.alt}–${E.ust} kişi (${esc(E.not)}). Bizde ${kayit} kayıt, ${O.farkli_ad} farklı ad ve ${O.genel_ad} genel adlı kayıt var; katılımcı kodu olmadığı için gerçek kişi sayısı bilinmiyor.`)}</li>
         <li>${durum(O.etiketli > 0, `<b>Yüz noktaları + göz kesiti üzerinde küçük model ve kişiye ridge kalibrasyonu:</b> mevcut veriyle denenebilir. Değerlendirme kişi bazında ayrılmalı (bir kişinin bütün testleri ya eğitimde ya testte).`)}</li>
         <li>${durum(O.kisi_cok_gun > 0, `<b>Zamanla kayma (aynı kişi, farklı günler):</b> farklı günde kaydı olan kişi: ${O.kisi_cok_gun}. Katılımcı kodu kullanılmadıkça ölçülemez.`)}</li>
       </ul></div>
@@ -1459,18 +1510,23 @@ async function viewDerin(_p, live) {
       ${V.asama.map((a) => `<tr><td>${esc(a.ad)}</td><td class="num">${sayi(a.kare)}</td><td class="num">%${O.etiketli ? Math.round((100 * a.kare) / O.etiketli) : 0}</td></tr>`).join("")}</table></div></div>
     <div class="card"><h3>Alanların kapsamı (etiketli karelerde)</h3><div class="tbl"><table id="dlAlan"><tr>${thIp("Alan", "Kare kaydındaki alan.")}${thIp("Kare", "Bu alanın dolu olduğu etiketli kare.")}${thIp("Pay", "Etiketli karelere oranı. Eski sürümlerde bazı alanlar kaydedilmiyordu.")}${thIp("Boyut", "Kare başına değer sayısı.")}</tr>
       ${V.alan.map((a) => `<tr><td>${esc(a.ad)} <span class="muted small">${esc(a.alan)}</span></td><td class="num">${sayi(a.kare)}</td><td class="num">${a.pct == null ? YOK : "%" + a.pct}</td><td class="num">${sayi(a.boyut)}</td></tr>`).join("")}</table></div></div>
-    <div class="card"><h3>Kayıtlar</h3><div class="tbl"><table id="dlKisi"><tr>${thIp("Öğrenci", "Dersteki ad (yeniden adlandırılmış olabilir).")}${thIp("Ders / kimlik", "Kişi anahtarı: katılımcı kodu yoksa ders + öğrenci kimliği.")}${thIp("Test", "Kare kayıtlı test (parantezde biten).")}${thIp("Etiketli kare", "Hedefi bilinen kare.")}${thIp("Kamera", "Kamera çözünürlüğü.")}${thIp("Gözlük", "Katılımcının beyanı.")}${thIp("GazeLab", "Biten testlerde GazeLab doğruluğu medyanı (px).")}</tr>
-      ${V.kisiler.map((k) => `<tr><td>${esc(k.ad || "?")}</td><td class="small">${esc(k.kod ? "kod " + k.kod : k.kisi)}</td><td class="num">${k.test} (${k.biten})</td><td class="num">${sayi(k.etiketli)}</td>
+    <div class="card"><h3>Derslere göre</h3><div class="tbl"><table id="dlDers"><tr>${thIp("Ders", "Dersin adı ve kodu.")}${thIp("Tarih", "Dersin açıldığı gün.")}${thIp("Kayıt", "Bu dersteki öğrenci kaydı (kare kayıtlı bakış testi olan).")}${thIp("Test", "Kare kayıtlı bakış testi.")}${thIp("Etiketli kare", "Hedefi bilinen kare.")}</tr>
+      ${(V.dersler || []).map((d) => `<tr><td>${esc(d.ad || d.ders)} <span class="muted small">${esc(d.ders)}</span></td><td>${d.tarih ? new Date(d.tarih * 1000).toLocaleDateString("tr-TR") : YOK}</td><td class="num">${d.kayit}</td><td class="num">${d.test}</td><td class="num">${sayi(d.etiketli)}</td></tr>`).join("")}</table></div>
+      <div class="note">Laboratuvar ve deneme dersleri kayıtta ayrı işaretlenmez; ayrım ders adından okunur.</div></div>
+    <div class="card"><h3>Kayıtlar</h3><div class="tbl"><table id="dlKisi"><tr>${thIp("Öğrenci", "Dersteki ad (yeniden adlandırılmış olabilir).")}${thIp("Ders", "Kaydın dersi; katılımcı kodu varsa kod.")}${thIp("Test", "Kare kayıtlı test (parantezde biten).")}${thIp("Etiketli kare", "Hedefi bilinen kare.")}${thIp("Kamera", "Kamera çözünürlüğü.")}${thIp("Gözlük", "Katılımcının beyanı.")}${thIp("GazeLab", "Biten testlerde GazeLab doğruluğu medyanı (px).")}</tr>
+      ${V.kisiler.map((k) => `<tr><td>${esc(k.ad || "?")}</td><td class="small">${esc(k.kod ? "kod " + k.kod : (k.ders_ad ? k.ders_ad + " · " + (k.ders || "") : k.kisi))}</td><td class="num">${k.test} (${k.biten})</td><td class="num">${sayi(k.etiketli)}</td>
         <td>${k.kamera.length ? esc(k.kamera.join(", ")) : YOK}</td><td>${k.gozluk.length ? esc(k.gozluk.join(", ")) : YOK}</td><td class="num">${k.gl_medyan == null ? YOK : Math.round(k.gl_medyan) + " px"}</td></tr>`).join("")}</table></div>
       ${V.hatali.length ? `<div class="note">Okunamayan dosyalar: ${V.hatali.map((h) => esc(h.dosya)).join(", ")}</div>` : ""}</div>
-    <div class="card"><h3>Nereden başlanır</h3><ol class="small" style="line-height:1.7">
-      <li><b>Değerlendirme düzeni:</b> kişi bazında ayırma; medyan ve p90 hata, px ve derece. Mevcut modeller (karmaH, reL…) bu düzende temel çizgi olur.</li>
-      <li><b>İlk model:</b> yüz noktaları + baş duruşu + göz kesiti → küçük sinir ağı (PyTorch, işlemci yeter); çıkışın üstüne kişi başına ridge kalibrasyonu (bugünkü yaklaşımın devamı).</li>
-      <li><b>Ön-eğitimli modeller:</b> tarayıcıda çalışan küçük modeller (ör. WebEyeTrack/BlazeGaze, ~670 KB) ve sunucuda denenecek büyük modeller (L2CS-Net, UniGaze). Açık veri setlerinin çoğu ticari olmayan lisanslı.</li>
-      <li><b>Tarayıcı:</b> GPU sürücüsü olmayan laboratuvar bilgisayarlarında model WASM (işlemci) ile çalışmalı; 1-2 MB altı hedef. Gerçek kare hızı en zayıf bilgisayarda ölçülmeli.</li>
-      <li><b>Şimdiden toplanmalı:</b> her öğrenciye katılımcı kodu (aynı kişiyi günler arasında eşlemek ve kişi bazında ayırmak için), aynı kişiden farklı günlerde test, daha çok kişi ve çeşitlilik (gözlük, ışık, kamera).</li>
+    <div class="card"><h3>Yöntem (kendi modelimiz; hazır model ya da başkasının veri seti kullanılmaz)</h3><ol class="small" style="line-height:1.7">
+      <li><b>Değerlendirme düzeni:</b> kişi bazında ayırma (bir kişinin bütün testleri ya eğitimde ya testte); medyan ve p90 hata. Mevcut modeller (karmaH, reL…) temel çizgi.</li>
+      <li><b>İlk model:</b> yüz noktaları + baş duruşu + göz kesiti → küçük sinir ağı (işlemcide eğitilir); üstüne kişi başına ridge kalibrasyonu (bugünkü yaklaşımın devamı).</li>
+      <li><b>Tarayıcıda çalıştırma:</b> GPU sürücüsü olmayan bilgisayarlarda işlemciyle; model 1-2 MB altı, kare hızı en zayıf bilgisayarda ölçülür.</li>
+    </ol>
+    <h3>Veri toplama</h3><ol class="small" style="line-height:1.7">
+      <li>Her öğrenciye kalıcı katılımcı kodu; aynı kişiden farklı günlerde test.</li>
+      <li>Daha çok kişi ve çeşitlilik: gözlük, ışık, kamera.</li>
     </ol><div class="note">Ayrıntılı araştırma notu ve kaynaklar: outputs/derin_ogrenme_arastirma.md (sunucu klasöründe).</div></div>`;
-  ["dlAsama", "dlAlan", "dlKisi"].forEach((id) => tabloDuzen(APP.querySelector("#" + id), "derin_" + id));
+  ["dlDers", "dlAsama", "dlAlan", "dlKisi"].forEach((id) => tabloDuzen(APP.querySelector("#" + id), "derin_" + id));
 }
 
 async function viewKalibrasyon(_p, live) {
@@ -1733,6 +1789,7 @@ const ROUTES = {
   ogretmenler: { view: viewOgretmenler },
   kalibrasyon: { view: viewKalibrasyon },
   cihazlar: { view: viewCihazlar },
+  ekranlar: { view: viewEkranlar },
   derin: { view: viewDerin },
 };
 

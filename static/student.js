@@ -37,7 +37,8 @@ $("#joinForm").onsubmit = async (e) => {
   } catch (err) { $("#jErr").textContent = err.message; }
 };
 
-const ONAY_SURUM = "2026-11-25";   // katılım formundaki bilgilendirme metninin sürümü (metin değişirse artırın)
+const ONAY_SURUM = "2026-12-10";   // 10.12: göz kesitleri ve dikkat sorusu metne eklendi
+// (önceki: "2026-11-25")   // katılım formundaki bilgilendirme metninin sürümü (metin değişirse artırın)
 $("#agree").onchange = (e) => ($("#joinBtn").disabled = !e.target.checked);
 $("#joinBtn").disabled = !$("#agree").checked;   // tarayıcı geri gelince kutuyu işaretli bırakmış olabilir
 
@@ -103,6 +104,7 @@ $("#camBtn").onclick = async () => {
     analyzerHazir = true;
     if (!kalCerceve) analyzer.start();   // bakış testi açıksa kapanınca başlar (iki MediaPipe aynı anda çalışmasın)
     sendTimer = setInterval(() => { if (performance.now() - sonGonderim >= 1000) sendMetrics(); }, 2000);   // 09.12: olay gönderiminden hemen sonra ikinci (çift) örnek gitmesin
+    dikkatSoruKur();   // 10.12: ders içi kısa dikkat sorusu
   } catch (err) {
     console.error(err);
     $("#vbadge").textContent = "Model yüklenemedi (internet bağlantısını kontrol edin)";
@@ -167,7 +169,7 @@ async function sendMetrics() {
     // 09.12 (yalan veri yok): yüz yokken enerji ve duygu ölçülmez; son değer/varsayılan "nötr" yerine boş gider
     const yuz = DikkatKarar.yuzVar(ham, s.face);
     const govde = { code: CODE, sid: SID, attention: s.attention, energy: yuz ? s.energy : null, emotion: yuz ? s.emotion : null,
-      face: yuz, lookingAway: away, eyesClosed: s.eyesClosed, tabHidden: document.hidden, odakYok: !document.hasFocus(), gaze: g, ekran: ekranBilgi(), kurulum, ...kal,
+      face: yuz, lookingAway: yuz ? away : null,   // 10.12: yüz yokken bakıp bakmadığı bilinemez (sunucu da boş kaydeder) eyesClosed: s.eyesClosed, tabHidden: document.hidden, odakYok: !document.hasFocus(), gaze: g, ekran: ekranBilgi(), kurulum, ...kal,
       hse: ht ? { top: ht.name, p: ht.p, valence: hse.valence, arousal: hse.arousal } : null, ...(ham ? { ham } : {}) };
     const t = Date.now();
     // Yerel yedek (bellekte): gönderilen gövdenin aynısı + gönderim zamanı + sunucu yanıtı (başarısız gönderim de kalır)
@@ -184,7 +186,10 @@ async function sendMetrics() {
 // Bakış modülünün son karesindeki 3B baş pozu (ham ölçü toplayıcısı için; aynı kare iki kez sayılmaz)
 function gazePose3() {
   const L = gaze?.latest, p = L?.pose3;
-  return p ? { t: L.t, yaw: p.yaw, pitch: p.pitch, roll: p.roll, dist: p.dist } : null;
+  // 10.12: bakış modülü kare işlemeyi bıraktıysa son kare (eski poz) her gönderim penceresine yeniden yazılıyordu
+  // (yüz yokken dolu pose3, 4.611 örnek). 1 sn'den eski kare alınmaz.
+  if (!p || !Number.isFinite(L.ep) || Date.now() - L.ep > 1000) return null;
+  return { t: L.t, yaw: p.yaw, pitch: p.pitch, roll: p.roll, dist: p.dist };
 }
 // Kalıcı kayıt için kurulum özeti (sunucu doğrular/kırpar) ve yalnız yeni kalibrasyon raporu
 let sonKalAt = null;
@@ -328,6 +333,25 @@ const DERS_KARE = { acik: params.get("kare") !== "0", tam: params.get("kare") !=
 // Bellekte bekleyen en çok kare (gönderilemezse en eskisi atılır, tasma sayılır) ve tek istekteki en çok kare (sunucu sınırı 8 MB):
 // hafif satır ~1,4 KB, tam (göz kesiti + 478 yüz noktası) ~23 KB → partide 150 kare ≈ 3,5 MB (3 sn'lik turda ~45 kare ≈ 1 MB)
 DERS_KARE.EN_COK = DERS_KARE.tam ? 3000 : 12000; DERS_KARE.PARTI = DERS_KARE.tam ? 150 : 1500;
+// 10.12 (kullanıcı isteği): öğrenci kalibrasyondan sonra ayrılınca ders sayfası boş sandalyeyi kaydetmeyi sürdürüyordu (laboratuvar
+// ders karelerinin %86'sı yüzsüz). Yüz DERS_KARE.YUZSUZ_SN saniyedir görülmüyorsa yüzsüz kareler kaydedilmez; yüz gelince kayıt sürer.
+// Kısa kayıplar (bakış kaçması, kırpma) zaman çizelgesinde boşluk olarak görünmeye devam eder. Duraklama ve sürdürme olay günlüğüne yazılır.
+// Hedefi bilinen kareler (ders içi/sonu kontrol noktası) her durumda kaydedilir.
+DERS_KARE.YUZSUZ_SN = 30; DERS_KARE.sonYuzEp = null; DERS_KARE.duraklat = false; DERS_KARE.atlanan = 0;
+function yuzsuzAtla(l) {
+  const ep = Number.isFinite(l.ep) ? l.ep : Date.now();
+  if (!l.yok || gaze?.olcumHedef) {
+    if (!l.yok) DERS_KARE.sonYuzEp = ep;
+    if (DERS_KARE.duraklat) { DERS_KARE.duraklat = false; window.OlayGunlugu?.ekle("kareSurdur", { atlanan: DERS_KARE.atlanan }); DERS_KARE.atlanan = 0; }
+    return false;
+  }
+  if (DERS_KARE.sonYuzEp == null) DERS_KARE.sonYuzEp = ep;   // ders yüzsüz başladıysa süre ilk kareden sayılır
+  if (!DERS_KARE.duraklat && ep - DERS_KARE.sonYuzEp >= DERS_KARE.YUZSUZ_SN * 1000) {
+    DERS_KARE.duraklat = true; window.OlayGunlugu?.ekle("kareDuraklat", { yuzsuzSn: DERS_KARE.YUZSUZ_SN });
+  }
+  if (DERS_KARE.duraklat) DERS_KARE.atlanan++;
+  return DERS_KARE.duraklat;
+}
 function dersKareBagla() {
   if (!gaze || !DERS_KARE.acik || !window.KareKayit) return;
   gaze.reKayit = DERS_KARE.tam;   // göz kesiti seçilen model kullanmasa da her karede hesaplanır (kayıt için)
@@ -341,8 +365,10 @@ function dersKareBagla() {
       g: tah ? [Math.round(tah.p[0]), Math.round(tah.p[1])] : null, gs: tah ? (tah.s ? 1 : 0) : null,
       // kontrol noktası sürerken: [hedef x, hedef y (pencere px), sıra, tür (ders_ici/ders_sonu), aşama (yerlesme/toplama)]; yoksa null
       h: gaze.olcumHedef ? [gaze.olcumHedef.x, gaze.olcumHedef.y, gaze.olcumHedef.sira, gaze.olcumHedef.tur, gaze.olcumHedef.asama] : null }, { re: DERS_KARE.tam, lm: DERS_KARE.tam });
+    DERS_KALITE?.ekle(r);
+    if (yuzsuzAtla(l)) return;
     if (DERS_KARE.kareler.length >= DERS_KARE.EN_COK) { DERS_KARE.kareler.shift(); DERS_KARE.tasma++; }   // gönderim sürerken tampon ayrı dizidir
-    DERS_KARE.kareler.push(r); DERS_KALITE?.ekle(r);
+    DERS_KARE.kareler.push(r);
     isikKontrol(l);
   };
 }
@@ -444,6 +470,38 @@ function dersYedekIndir() {
 }
 $("#dersYedekBtn").onclick = () => dersYedekIndir();
 let bitiyor = false;
+
+// ================================================================ ders içi kısa dikkat sorusu (10.12, kullanıcı kararı)
+// Dikkat modeline gerçek etiket için "düşünce yoklaması" (thought probe; zihin dağınıklığı araştırmalarındaki yöntem): DIKKAT_SORU.ARALIK
+// dakikada bir (rastgele) köşede küçük bir kart sorar; DIKKAT_SORU.SURE saniyede cevap gelmezse kapanır (cevapsız = null, uydurulmaz).
+// Olay günlüğüne "dikkatSoru" {cevap: "evet"|"hayir"|null, ms (tepki), dikkat, yuz} yazılır (o andaki model ölçümüyle eşleşsin).
+// Ders işini bölmesin diye: sekme gizliyken, bakış testi açıkken, duraklatılmışken ve ders biterken sorulmaz. ?soru=0 kapatır.
+const DIKKAT_SORU = { acik: params.get("soru") !== "0", ARALIK: [4, 6], SURE: 20, sayac: null, kart: null };
+function dikkatSoruKur() {
+  if (!DIKKAT_SORU.acik) return;
+  clearTimeout(DIKKAT_SORU.sayac);
+  const [a, b] = DIKKAT_SORU.ARALIK, dk = a + Math.random() * (b - a);
+  DIKKAT_SORU.sayac = setTimeout(dikkatSoruSor, dk * 60000);
+}
+function dikkatSoruSor() {
+  if (paused || kalCerceve || bitiyor || document.hidden || !analyzer?.running || DIKKAT_SORU.kart) { dikkatSoruKur(); return; }
+  const s = analyzer.state, t0 = performance.now();
+  const k = DIKKAT_SORU.kart = document.createElement("div");
+  k.id = "dikkatSoru"; k.setAttribute("role", "dialog"); k.setAttribute("aria-label", "Kısa soru");
+  k.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:50;background:var(--card,#1b222c);color:inherit;border:1px solid #3a4656;border-radius:10px;padding:12px 14px;box-shadow:0 4px 18px #0006;max-width:280px;font-size:15px";
+  k.innerHTML = `<div style="margin-bottom:8px">Kısa soru: <b>az önce aklınız dersteydi mi?</b></div>
+    <div style="display:flex;gap:8px"><button type="button" data-c="evet">Evet</button><button type="button" data-c="hayir">Hayır</button></div>`;
+  const bitir = (cevap) => {
+    if (DIKKAT_SORU.kart !== k) return;
+    clearTimeout(zaman); k.remove(); DIKKAT_SORU.kart = null;
+    window.OlayGunlugu?.ekle("dikkatSoru", { cevap, ms: cevap ? Math.round(performance.now() - t0) : null,
+      dikkat: Number.isFinite(s.attention) ? s.attention : null, yuz: s.face ? 1 : 0 });
+    dikkatSoruKur();
+  };
+  k.querySelectorAll("button").forEach((b) => (b.onclick = () => bitir(b.dataset.c)));
+  const zaman = setTimeout(() => bitir(null), DIKKAT_SORU.SURE * 1000);
+  document.body.appendChild(k);
+}
 async function finish() {
   if (bitiyor) return; bitiyor = true;
   clearInterval(sendTimer); es?.close(); window.LIVE?.setLive(false); analyzer?.stop();

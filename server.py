@@ -13,6 +13,7 @@ Mimari:
 """
 import argparse
 import csv
+import gzip
 import io
 import json
 import math
@@ -32,6 +33,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import ekranlar
 import kayit
 import veri_seti
 import yonetim
@@ -49,6 +51,7 @@ if getattr(sys, "frozen", False) and not _VERI_ENV:
 DATA = os.path.abspath(_VERI_ENV) if _VERI_ENV else os.path.join(ROOT, "data")
 TEST_DIR = os.path.join(DATA, "test_kayitlari") if _VERI_ENV else os.path.join(ROOT, "test_kayitlari")   # bakış testi kayıtları (telefondan da gelir)
 os.makedirs(DATA, exist_ok=True)
+EKRANLAR = ekranlar.Ekranlar(os.path.join(DATA, "ekranlar.json"))   # monitör boyları (10.12): laboratuvar betiği + model tablosu
 KAYIT = kayit.ac(os.path.join(DATA, "dersler.db"))   # kalıcı ders kaydı; yazmalar LOCK altında
 
 # ---- Bakış testi verileri GazeLab biçiminde (gazelab/server.py şeması + yöntem sütunu + yöntem özeti)
@@ -459,15 +462,20 @@ GOZLUK_DEGER = ("yok", "gozluk", "lens", "belirtmedi")
 
 
 def temiz_ekran_boyu(e):
-    """Bakış testinde sorulan fiziksel ekran boyutu (static/ekran_boyu.js). yontem: kart | inc | bilmiyorum; sayılar aralık dışıysa None."""
-    if not isinstance(e, dict) or e.get("yontem") not in ("kart", "inc", "bilmiyorum"):
+    """Bakış testinde fiziksel ekran boyutu (static/ekran_boyu.js). yontem: otomatik (10.12: bilgisayar kaydı ya da monitör adı) |
+    kart | inc | bilmiyorum; sayılar aralık dışıysa None."""
+    if not isinstance(e, dict) or e.get("yontem") not in ("otomatik", "kart", "inc", "bilmiyorum"):
         return None
 
     def sayi(v, lo, hi):
         ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and lo <= v <= hi
         return round(float(v), 3) if ok else None
-    return {"yontem": e["yontem"], "inc": sayi(e.get("inc"), 5, 100), "kartInc": sayi(e.get("kartInc"), 5, 100),
-            "pxMm": sayi(e.get("pxMm"), 0.5, 50), "kaynak": e.get("kaynak") if e.get("kaynak") in ("bu_oturum", "kayitli") else None}
+    r = {"yontem": e["yontem"], "inc": sayi(e.get("inc"), 5, 100), "kartInc": sayi(e.get("kartInc"), 5, 100),
+         "pxMm": sayi(e.get("pxMm"), 0.5, 50),
+         "kaynak": e.get("kaynak") if e.get("kaynak") in ("bu_oturum", "kayitli", "bilgisayar", "model_edid", "model_yonetici") else None}
+    if e["yontem"] == "otomatik":
+        r["ad"] = e["ad"][:60] if isinstance(e.get("ad"), str) else None
+    return r
 
 
 def katilimci_guncelle(s, gozluk, ekran_boyu):
@@ -1492,7 +1500,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"ok": True, "dosya": ad, "bayt": n})
 
     def test_log_kare(self):
-        """Bakış testi kare başına öznitelikleri (ortak eğitim için) ana kayıttan AYRI dosyaya yazar: test_kayitlari/<kimlik>_kare.json.
+        """Bakış testi kare başına öznitelikleri (ortak eğitim için) ana kayıttan AYRI dosyaya yazar: test_kayitlari/<kimlik>_kare.json.gz
+        (10.12, kullanıcı kararı: gzip; ~40 MB'lık dosya ~9 MB olur, içerik aynı. Önceki dosyalar sıkıştırılmamış kalır).
         Aynı kimlik ikinci kez gelirse dosya üzerine yazılır (geçici dosya + os.replace). Sınır KARE_MAX_BYTES; aşılırsa kırpılmaz, hata döner."""
         n = int(self.headers.get("Content-Length") or 0)
         if n <= 0:
@@ -1508,14 +1517,17 @@ class Handler(BaseHTTPRequestHandler):
         kimlik = b.get("kareKimlik")
         if not isinstance(kimlik, str) or not re.fullmatch(r"\d{8}_\d{6}_[A-Za-z0-9-]{4,40}", kimlik):
             return self.err("geçersiz kareKimlik")
-        ad = f"{kimlik}_kare.json"
+        ad = f"{kimlik}_kare.json.gz"
         b["sunucuSurum"] = SURUM
         os.makedirs(TEST_DIR, exist_ok=True)
         yol = os.path.join(TEST_DIR, ad)
         with TESTLOG_LOCK:
-            with open(yol + ".tmp", "w", encoding="utf-8") as f:
+            with gzip.open(yol + ".tmp", "wt", encoding="utf-8", compresslevel=6) as f:
                 json.dump(b, f, ensure_ascii=False)
             os.replace(yol + ".tmp", yol)
+            eski = yol[:-3]   # aynı kimliğin sıkıştırılmamış eski kopyası (sunucu güncellenmeden önce gelmişse) kalmasın
+            if os.path.exists(eski):
+                os.remove(eski)
         print(f"[testlog] kare verisi {ad} ({len(b['kareler'])} kare, {n} bayt)")
         self.send_json({"ok": True, "dosya": ad, "bayt": n, "kare": len(b["kareler"])})
 
@@ -1619,6 +1631,8 @@ class Handler(BaseHTTPRequestHandler):
     def admin_get(self, yol, q):
         if not self.admin_ok(q):
             return self.err("Yetkisiz", 403)
+        if yol == "ekranlar":
+            return self.send_json(EKRANLAR.ozet())
         if yol == "kalite_esik":
             return self.send_json(yonetim.KALITE_ESIK)
         if yol == "bakis_testleri":
@@ -1699,6 +1713,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.err("Öğretmen bulunamadı", 404)
         except ValueError as e:
             return self.err(str(e), 400)
+
+    def ekran_kayit(self, b):
+        """Laboratuvar betiği (araclar/ekran_kaydet.ps1): bu bilgisayarın monitörleri (EDID adı, mm, doğal çözünürlük)."""
+        M = b.get("monitorler")
+        if not isinstance(M, list) or len(M) > 8:
+            return self.err("monitorler listesi bekleniyor")
+        return self.send_json({"kaydedilen": EKRANLAR.bilgisayar_yaz(self.client_address[0], b.get("bilgisayar"), M)})
+
+    def admin_ekran(self, b):
+        """Yönetici: monitör modelinin boyu (inç) ya da silme."""
+        if not self.admin_ok({}):
+            return self.err("Yetkisiz", 403)
+        if b.get("sil"):
+            return self.send_json({"silindi": EKRANLAR.model_sil(b.get("ad"))})
+        try:
+            inc_deger = float(str(b.get("inc")).replace(",", "."))
+        except ValueError:
+            return self.err("İnç sayı olmalı")
+        if not EKRANLAR.model_yaz(b.get("ad"), None, "yonetici", inc_deger):
+            return self.err("Geçersiz ad ya da inç (5-120)")
+        return self.send_json({"ok": True})
 
     def admin_katilimci(self, b):
         if not self.admin_ok({}):
@@ -1794,6 +1829,13 @@ class Handler(BaseHTTPRequestHandler):
             if oturum:
                 yanit["oturum"] = oturum   # masaüstü uygulaması kendi başlattığı süreci tanısın diye (yalnız yankı)
             return self.send_json(yanit)
+        if u.path == "/api/ekran":
+            # bakış testi: bu bilgisayarın (IP) ya da tarayıcının verdiği monitör adının fiziksel boyu; bilinmiyorsa null
+            try:
+                px = [float(q["w"]), float(q["h"])] if q.get("w") and q.get("h") else None
+            except ValueError:
+                px = None
+            return self.send_json({"ekran": EKRANLAR.bul(self.client_address[0], q.get("ad") or None, px)})
         if u.path == "/api/adres":
             return self.send_json({"ipler": yerel_ipler(), "https_port": _PORTLAR["https"], "http_port": _PORTLAR["http"]})
         if u.path == "/api/stream":
@@ -1954,7 +1996,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.err("Geçersiz JSON")
         routes = {"/api/class": self.create_class, "/api/join": self.join,
                   "/api/metrics": self.metrics, "/api/event": self.event,
-                  "/api/admin/katilimci": self.admin_katilimci, "/api/admin/ogretmen": self.admin_ogretmen}
+                  "/api/admin/katilimci": self.admin_katilimci, "/api/ekran-kayit": self.ekran_kayit, "/api/admin/ekran": self.admin_ekran, "/api/admin/ogretmen": self.admin_ogretmen}
         fn = routes.get(u.path)
         if not fn:
             return self.err("Bulunamadı", 404)
@@ -2028,7 +2070,8 @@ class Handler(BaseHTTPRequestHandler):
         energy = clamp(en) if yuz and isinstance(en, (int, float)) and not isinstance(en, bool) else None
         emotion = b.get("emotion") if yuz and b.get("emotion") in EMOTIONS else None
         m = {"attention": clamp(b.get("attention")), "energy": energy, "emotion": emotion,
-             "face": yuz, "lookingAway": bool(b.get("lookingAway")),
+             # 10.12 (kullanıcı kararı): yüz yokken "ekrana bakmıyor" bilinemez; 0 (bakıyor) yerine boş (None)
+             "face": yuz, "lookingAway": bool(b.get("lookingAway")) if yuz else None,
              "eyesClosed": bool(b.get("eyesClosed")), "tabHidden": bool(b.get("tabHidden")),
              "odakYok": bool(b.get("odakYok"))}   # pencere odakta değil (başka uygulama/pencere; sekme görünür olabilir)
         hse = temiz_hse(b.get("hse"))
@@ -2042,7 +2085,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = parse_gaze(b.get("gaze"))
         record_metrics(cls, s, m, t, parsed)
         row = {"attention": m["attention"], "energy": m["energy"], "emotion": emotion, "face": int(m["face"]),
-               "away": int(m["lookingAway"]), "eyes_closed": int(m["eyesClosed"]), "tab_hidden": int(m["tabHidden"])}
+               "away": int(m["lookingAway"]) if m["lookingAway"] is not None else None, "eyes_closed": int(m["eyesClosed"]), "tab_hidden": int(m["tabHidden"])}
         row.update(kayit_bakis(b.get("gaze"), parsed))
         row["ham"] = temiz_ham(b.get("ham"))   # isteğe bağlı; yoksa/bozuksa NULL, ölçüm yine kaydedilir
         if hse:   # HSEmotion sonucu (temiz_hse doğruladı) kalıcı kayda da girer (önceden yalnız canlı görünümdeydi); ham yoksa tek başına

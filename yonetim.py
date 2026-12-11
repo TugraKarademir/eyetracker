@@ -1,4 +1,5 @@
 """Yönetim ekranı sorguları (yalnız okur). Yalnız standart kütüphane."""
+import bakis_olay
 import csv
 import io
 import json
@@ -650,7 +651,7 @@ def kamera_isik(test_dir, code, sid):
         return None
     E.sort(key=lambda o: o[0] if isinstance(o[0], (int, float)) else 0)
     r = {"acilislar": [], "kamera": None, "kilit": [], "isikUyari": [], "kirpKay": {}, "yuzsuzYuzde": [], "konumSonuc": [],
-         "konumAtlandi": 0}
+         "konumAtlandi": 0, "dikkatSoru": {"sorulan": 0, "evet": 0, "hayir": 0, "cevapsiz": 0}}
     for o in E:
         t, tur, v = o[0], o[1], (o[2] if len(o) > 2 else None)
         v = v if isinstance(v, dict) else {}
@@ -670,6 +671,11 @@ def kamera_isik(test_dir, code, sid):
             r["kirpKay"][n] = r["kirpKay"].get(n, 0) + 1
         elif tur == "kalite" and isinstance(v.get("yuzsuzYuzde"), (int, float)):
             r["yuzsuzYuzde"].append(v["yuzsuzYuzde"])
+        elif tur == "dikkatSoru":   # 10.12: ders içi kısa dikkat sorusu (öğrencinin kendi beyanı)
+            d = r["dikkatSoru"]
+            d["sorulan"] += 1
+            c = v.get("cevap")
+            d[c if c in ("evet", "hayir") else "cevapsiz"] += 1
         elif tur == "konumAtlandi":   # 09.12: öğrenci "Başla"ya basmadı (atla / zaman aşımı)
             r["konumAtlandi"] += 1
         elif tur == "konumSonuc":
@@ -731,6 +737,7 @@ def ogrenci(con, code, sid, test_dir=None):
         "cihaz_tam": cihaz_tam(son_kur),
         "kalite": _kalite_ozet(rs, _son_hata(con, code, sid)),
         "bas": bas_ozet(hsat),
+        "bakis_olay": bakis_olay.ogrenci(test_dir, code, sid),   # 10.12: yaklaşık fiksasyon/sıçrama (ders kareleri)
         "ornekler": [[r["t"], r["attention"], r["energy"], r["emotion"],
                       r["material_id"]] for r in rs],
         "bakis": bakis,

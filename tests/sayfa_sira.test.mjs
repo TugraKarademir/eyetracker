@@ -108,3 +108,64 @@ console.log("sayfa_sira: tamam");
   assert.match(sayfa, /id="ayarCv"[^>]*width:min\(640px,92vw,64vh\)/, "kamera önizlemesi ekran boyuna göre küçülmüyor");
 }
 console.log("sayfa_sira: küçük ekran tamam");
+
+{ // 10.12: yüz profili adımı yeterli kare toplanana kadar uzar (yavaş bilgisayarda test "yüz profili alınamadı" diye duruyordu)
+  assert.match(sayfa, /const PROFIL_HEDEF_KARE = 15;/);
+  assert.match(sayfa, /if \(gecen >= sec \* 1000 && \(S\.length >= hedef \|\| gecen >= enCok\)\) break;/, "profil adımı kare hedefine göre uzamıyor");
+  assert.doesNotMatch(sayfa, /await sleep\(sec \* 1000\);\n  beep\(\);/, "profil adımı hâlâ sabit süreli");
+}
+console.log("sayfa_sira: yüz profili uzar");
+
+{ // 10.12: eski bakış karesinin pozu ham ölçüye yazılmaz
+  const ogr2 = fs.readFileSync(new URL("../static/student.js", import.meta.url), "utf8");
+  assert.match(ogr2, /if \(!p \|\| !Number\.isFinite\(L\.ep\) \|\| Date\.now\(\) - L\.ep > 1000\) return null;/, "eski poz ham ölçüye giriyor");
+}
+console.log("sayfa_sira: eski poz atılır");
+
+{ // 10.12: uzun süre yüz yoksa ders kareleri kaydedilmez (davranış testi: işlev metinden çıkarılıp çalıştırılır)
+  const ogr3 = fs.readFileSync(new URL("../static/student.js", import.meta.url), "utf8");
+  const govde = ogr3.match(/DERS_KARE\.YUZSUZ_SN = 30;[\s\S]*?\nfunction yuzsuzAtla\(l\) \{[\s\S]*?\n\}\n/)[0];
+  const olay = [];
+  const f = new Function("DERS_KARE", "gaze", "window", govde + "return yuzsuzAtla;")({}, null, { OlayGunlugu: { ekle: (t, v) => olay.push([t, v]) } });
+  assert.equal(f({ ep: 0 }), false);              // yüz var
+  assert.equal(f({ ep: 10000, yok: 1 }), false);  // 10 sn yüzsüz: kaydedilir
+  assert.equal(f({ ep: 31000, yok: 1 }), true);   // 31 sn: duraklar
+  assert.equal(f({ ep: 32000, yok: 1 }), true);
+  assert.equal(f({ ep: 33000 }), false);          // yüz geldi: sürer
+  assert.deepEqual(olay.map((o) => o[0]), ["kareDuraklat", "kareSurdur"]);
+  assert.equal(olay[1][1].atlanan, 2);
+}
+console.log("sayfa_sira: yüzsüz ders kaydı duraklar");
+
+{ // 10.12: ders içi dikkat sorusu: cevapsız null (uydurulmaz), gizli sekmede/bakış testinde sorulmaz, analizör başlayınca kurulur
+  const o4 = fs.readFileSync(new URL("../static/student.js", import.meta.url), "utf8");
+  assert.match(o4, /if \(paused \|\| kalCerceve \|\| bitiyor \|\| document\.hidden \|\| !analyzer\?\.running \|\| DIKKAT_SORU\.kart\) \{ dikkatSoruKur\(\); return; \}/);
+  assert.match(o4, /const zaman = setTimeout\(\(\) => bitir\(null\), DIKKAT_SORU\.SURE \* 1000\);/);
+  assert.match(o4, /sendTimer = setInterval\([^\n]*\n    dikkatSoruKur\(\);/);
+}
+console.log("sayfa_sira: dikkat sorusu");
+
+// 10.12 kullanıcı kararı (laboratuvarda ses yok): göz kapalı adımı ekranın tek seferlik yumuşak aydınlanmasıyla biter; tekrar/yanıp sönme yok
+{
+  assert.match(sayfa, /faceStep\("😌 <b>Gözlerinizi kapatın<\/b><br>ekran aydınlanınca açın", 3, \{ parla: true \}\)/);
+  const govde = sayfa.slice(sayfa.indexOf("async function ekranParlat()"), sayfa.indexOf("async function faceStep("));
+  assert.ok(govde.length > 0, "ekranParlat yok");
+  assert.equal((govde.match(/opacity = "1"/g) || []).length, 1, "ekran yalnız bir kez aydınlanmalı");
+  assert.doesNotMatch(govde, /setInterval|animation/, "yanıp sönme olmamalı");
+  assert.doesNotMatch(sayfa, /bip sesini duyunca/);
+}
+
+// 10.12 kullanıcı kararı: kamera ayarından sonra ve kalibrasyon kartlarında "oturuşunuzu değiştirmeyin" + canlı uzaklık uyarısı
+{
+  assert.match(sayfa, /Şimdiki oturuşunuzu test bitene kadar koruyun/);
+  const bas = sayfa.indexOf("function hareketsizDurum()"), son = sayfa.indexOf("function hazirKarti(");
+  const H = new Function("gaze", "GLK", "HAREKETSIZ", "performance", sayfa.slice(bas, son) + "; return hareketsizDurum();");
+  const P = { now: () => 10000 }, E = { YUZ_SN: 1 };
+  const d = (dist, t = 9.9, ref = 50) => H({ latest: { t, pose3: { dist } } }, { ayar: { uzaklik: ref } }, E, P);
+  assert.equal(Math.round(100 * d(60).sapma), 20);
+  assert.equal(d(60, 5).yuz, false);                       // eski kare: yüz yok
+  assert.equal(d(60, 9.9, null).sapma, null);              // kamera ayarı yoksa uydurulmaz
+  const kart = sayfa.slice(son, sayfa.indexOf("// ---- Ekran tonu"));
+  assert.match(kart, /adimSimdi !== "isi"/); assert.match(kart, /clearInterval\(iz\)/);
+  console.log("sayfa_sira: hareketsiz uyarısı");
+}

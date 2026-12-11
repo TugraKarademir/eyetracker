@@ -38,7 +38,10 @@ function reyOku(src, kutular, pay = 2) {
   const x0 = Math.floor(Math.min(...kutular.map((k) => k.x))) - pay, y0 = Math.floor(Math.min(...kutular.map((k) => k.y))) - pay;
   const w = Math.ceil(Math.max(...kutular.map((k) => k.x + k.w))) + pay - x0, h = Math.ceil(Math.max(...kutular.map((k) => k.y + k.h))) + pay - y0;
   if (w < 4 || h < 4 || w * h > 4e6) return null;
-  if (reyTuval.width !== w || reyTuval.height !== h) { reyTuval.width = w; reyTuval.height = h; } else reyCtx.clearRect(0, 0, w, h);
+  // 10.12 (hız): tuval yalnız büyür. Boyu her çağrıda değiştirmek (göz kesiti, büyük kesit, normalize kesit farklı boyda) tuvali her
+  // karede yeniden ayırıyordu; artık yalnız gereken alan temizlenip okunur.
+  if (reyTuval.width < w || reyTuval.height < h) { reyTuval.width = Math.max(reyTuval.width, w); reyTuval.height = Math.max(reyTuval.height, h); }
+  else reyCtx.clearRect(0, 0, w, h);
   reyCtx.drawImage(src, x0, y0, w, h, 0, 0, w, h);
   const d = reyCtx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
   for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
@@ -61,12 +64,17 @@ function reyKesit(R, k, dx, dy, out, ofs) {
 }
 // Büyük göz kesiti (eğitim verisi, 08.12): model kesitiyle aynı kutu kuralı, w×h gri 0-255 (sol göz, sonra sağ).
 // src ve p aynı piksel uzayında olmalı (gaze.js yerel çözünürlük için videoyu ve tam kare noktalarını verir). Okunamazsa null.
-function reBuyukKesit(src, p, w = 80, h = 40) {
-  if (!src || !p || p.length < 478) return null;
+function reBKutular(p) {
+  if (!p || p.length < 478) return null;
   const ks = [reyKutu(p, REY.SOL), reyKutu(p, REY.SAG)];
-  if (ks.some((k) => !k)) return null;
+  return ks.some((k) => !k) ? null : ks;
+}
+function reBuyukKesit(src, p, w = 80, h = 40) {
+  const ks = reBKutular(p); if (!src || !ks) return null;
   const R = reyOku(src, ks);
-  if (!R) return null;
+  return R ? reBYap(R, ks, w, h) : null;
+}
+function reBYap(R, ks, w = 80, h = 40) {
   const out = new Uint8Array(2 * w * h), g = R.g, W = R.w, H = R.h;
   const al = (fx, fy) => {
     fx = Math.min(Math.max(fx, 0), W - 1.001); fy = Math.min(Math.max(fy, 0), H - 1.001);
@@ -78,6 +86,55 @@ function reBuyukKesit(src, p, w = 80, h = 40) {
     for (let r = 0, j = e * w * h; r < h; r++) for (let c = 0; c < w; c++, j++) out[j] = Math.round(255 * al(ox + (c + 0.5) * sx, oy + (r + 0.5) * sy));
   });
   return out;
+}
+// Normalize göz kesiti (10.12, eğitim verisi; kullanıcı kararı): her göz, köşelerini (sol 362-263, sağ 33-133) birleştiren doğru
+// yatay olacak şekilde DÖNDÜRÜLÜP köşe arası uzaklığa göre ÖLÇEKLENEREK w×h (60×36, MPIIGaze boyu) gri 0-255 alınır: baş yatırması
+// (roll) ve uzaklık kesitten çıkar. Tam 3B normalleştirme (Zhang 2018: sanal kamerayı göze çevirme) kamera iç parametresi ister;
+// laboratuvar kameraları kalibre edilmediği için yapılmaz — yaw/pitch etkisi kesitte kalır, aynı karenin p3'ü (baş açısı) ile modellenir.
+// Dönüş: { g: Uint8Array(2·w·h) (sol göz, sonra sağ), p: [cx, cy, köşe arası px, açı rad] × 2 (kaynak pikselinde) } ya da null.
+const RN = { W: 60, H: 36, OLCEK: 1.6, KOSE: [[362, 263], [33, 133]] };
+function reNGeometri(p, w = RN.W, h = RN.H, olcek = RN.OLCEK) {
+  if (!p || p.length < 478) return null;
+  const G = RN.KOSE.map(([i, j]) => {
+    let a = p[i], b = p[j]; if (b[0] < a[0]) [a, b] = [b, a];   // soldan sağa
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!(L >= 4)) return null;
+    const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, th = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    const W = olcek * L, H = W * h / w, c = Math.abs(Math.cos(th)), s = Math.abs(Math.sin(th));
+    const bw = W * c + H * s, bh = W * s + H * c;   // döndürülmüş dikdörtgenin dış kutusu
+    return { cx, cy, L, th, W, H, kutu: { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh } };
+  });
+  return G.some((x) => !x) ? null : G;
+}
+function reNormKesit(src, p, w = RN.W, h = RN.H, olcek = RN.OLCEK) {
+  const G = reNGeometri(p, w, h, olcek); if (!src || !G) return null;
+  const R = reyOku(src, G.map((x) => x.kutu));
+  return R ? reNYap(R, G, w, h) : null;
+}
+// 10.12 (hız): büyük ve normalize kesit TEK piksel okumasıyla (video karesini tuvale çizip okumak karenin en pahalı işiydi;
+// iki ayrı okuma işlemeyi ~7 kare/sn'ye düşürüyordu). Dönüş { reB, reN } (biri alınamazsa null).
+function reEgitimKesitleri(src, p) {
+  const ks = reBKutular(p), G = reNGeometri(p);
+  if (!src || (!ks && !G)) return { reB: null, reN: null };
+  const R = reyOku(src, [...(ks || []), ...(G ? G.map((x) => x.kutu) : [])]);
+  if (!R) return { reB: null, reN: null };
+  return { reB: ks ? reBYap(R, ks) : null, reN: G ? reNYap(R, G) : null };
+}
+function reNYap(R, G, w = RN.W, h = RN.H) {
+  const out = new Uint8Array(2 * w * h), g = R.g, RW = R.w, RH = R.h;
+  const al = (fx, fy) => {
+    fx = Math.min(Math.max(fx, 0), RW - 1.001); fy = Math.min(Math.max(fy, 0), RH - 1.001);
+    const ix = fx | 0, iy = fy | 0, ax = fx - ix, ay = fy - iy, o = iy * RW + ix;
+    return (g[o] * (1 - ax) + g[o + 1] * ax) * (1 - ay) + (g[o + RW] * (1 - ax) + g[o + RW + 1] * ax) * ay;
+  };
+  G.forEach((e, k) => {
+    const cs = Math.cos(e.th), sn = Math.sin(e.th), ox = e.cx - R.x0 - 0.5, oy = e.cy - R.y0 - 0.5;
+    for (let r = 0, j = k * w * h; r < h; r++) for (let c = 0; c < w; c++, j++) {
+      const u = ((c + 0.5) / w - 0.5) * e.W, v = ((r + 0.5) / h - 0.5) * e.H;
+      out[j] = Math.round(255 * al(ox + u * cs - v * sn, oy + u * sn + v * cs));
+    }
+  });
+  const r2 = (x) => Math.round(x * 100) / 100;
+  return { g: out, p: G.flatMap((e) => [r2(e.cx), r2(e.cy), r2(e.L), Math.round(e.th * 10000) / 10000]) };
 }
 // Nokta + katsayı kısmı (ilk 52 değer). Katsayı yoksa null (sahte 0 yazılmaz).
 function reyBas(p, bs) {

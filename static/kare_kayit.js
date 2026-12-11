@@ -10,6 +10,7 @@
 //  p3T / y2T / kuT = aynı değerlerin tam kamera karesindeki karşılığı (yalnız kırpma varken; 08.12.2026, yüzü izleyen kırpma:
 //  bakış modelleri ve konum düzeltmesi bu tam kare değerlerini kullanır),
 //  re = göz kesiti (yalnız hesaplandıysa), reB = büyük göz kesiti (2 × 80×40 gri 0-255, eğitim için; yalnız istendiği karelerde; reBmt = alındığı video karesinin medya zamanı),
+//  reN = normalize göz kesiti (2 × 60×36 gri 0-255; göz köşeleri yatay ve köşe arası sabit ölçekte; reB ile aynı karelerde), reNp = [cx, cy, köşe arası px, açı rad] × 2 (10.12),
 //  kptz = kameranın bildirdiği { pan, tilt, zoom, ff } (yalnız bildirilenler; kamera hiçbirini bildirmiyorsa alan yok),
 //  yok = 1 → bu karede yüz bulunamadı (öznitelik yok),
 //  lm = MediaPipe yüz noktaları düz dizi [x0,y0,z0, x1,y1,z1, ...] (478 nokta; x,y modele giden karede 0-1, z MediaPipe göreli derinlik),
@@ -39,6 +40,8 @@
     if (secenek.re !== false) r.re = dizi(l.re, 3);
     // Büyük göz kesiti (eğitim; 08.12): 2 göz × 80×40 gri 0-255, kaynağın yerel pikselinden; yalnız etiketli anlarda ve derste saniyede 1
     if (secenek.reB !== false && l.reB) { r.reB = Array.from(l.reB); if (l.reBmt !== undefined) r.reBmt = l.reBmt; }
+    // Normalize göz kesiti (10.12): reN = 2 × 60×36 gri 0-255 (döndürülmüş + ölçeklenmiş), reNp = [cx, cy, köşe arası px, açı rad] × 2
+    if (secenek.reB !== false && l.reN?.g) { r.reN = Array.from(l.reN.g); r.reNp = l.reN.p; }
     if (secenek.lm !== false) {
       const L = l.lm;
       r.lm = L && L.length >= 478 ? L.flatMap((q) => [yuv(q.x, 4), yuv(q.y, 4), yuv(q.z, 4)]) : null;
@@ -74,7 +77,7 @@
   // reB'li satırlardan atılır. Atılan satır sayısı döner.
   function reBAt(satirlar, idx = null) {
     const R = (satirlar || []).filter((s) => s && "reB" in s), sec = idx ? idx.map((i) => R[i]) : R;
-    for (const s of sec) { delete s.reB; delete s.reBmt; }
+    for (const s of sec) { delete s.reB; delete s.reBmt; delete s.reN; delete s.reNp; }
     return sec.length;
   }
   // govdeYap() gövdeyi (metin) kurar; sinir baytı aşarsa reB sığacak kadar, kayda eşit aralıkla yayılarak seyreltilir (inceleme I3:
@@ -84,7 +87,7 @@
     if (govde.length <= sinir) return { govde, atilan };
     const R = (satirlar || []).filter((s) => s && "reB" in s);
     if (R.length) {
-      const bas = JSON.stringify(R.map((s) => ({ reB: s.reB, reBmt: s.reBmt }))).length / R.length;
+      const bas = JSON.stringify(R.map((s) => ({ reB: s.reB, reBmt: s.reBmt, reN: s.reN, reNp: s.reNp }))).length / R.length;
       const k = Math.min(R.length, Math.ceil((govde.length - sinir) / Math.max(1, bas) * 1.05));
       if (k < R.length) {
         const idx = Array.from({ length: k }, (_, j) => Math.floor((j + 0.5) * R.length / k));

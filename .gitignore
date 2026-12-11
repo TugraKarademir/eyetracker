@@ -24,3 +24,6 @@ graphify-out/
 sinif/*.pem
 sinif/*.crt
 sinif/*.srl
+outputs/egitim/
+# ODAK model ağırlıkları (katılımcı verisinden türetildi; commit kararı kullanıcıda)
+static/odak/

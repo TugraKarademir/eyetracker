@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ODAK — Otomatik, Doğrudan, Anlık Konumlama</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f141b; color: #e8edf3; font-family: system-ui, sans-serif; }
+  #giris { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 20px; z-index: 5; }
+  #giris h1 { margin: 0; font-size: 56px; letter-spacing: .12em; color: #facc15; }
+  #giris .acilim { font-size: 18px; opacity: .8; margin-top: -8px; }
+  #giris p { max-width: 560px; line-height: 1.5; opacity: .85; margin: 0; }
+  #giris button { font: inherit; font-size: 22px; padding: 12px 34px; border-radius: 12px; border: 2px solid #facc15; background: #1c2633; color: #facc15; cursor: pointer; }
+  #hata { color: #f87171; min-height: 1.4em; }
+  #bilgi { position: fixed; top: 10px; left: 12px; z-index: 4; font-size: 13px; opacity: .7; display: none; line-height: 1.5; }
+  #bilgi b { color: #facc15; letter-spacing: .08em; }
+  #nokta { position: fixed; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 3px solid #facc15;
+           background: rgba(250,204,21,.15); pointer-events: none; z-index: 3; display: none; transition: opacity .2s; }
+  #izgara div { position: fixed; border: 1px dashed rgba(255,255,255,.06); pointer-events: none; }
+  #izgara div.aktif { background: rgba(250,204,21,.06); }
+  #durum { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 4; font-size: 15px; color: #f87171; display: none; }
+  video { position: fixed; right: 12px; bottom: 12px; width: 160px; border-radius: 8px; opacity: .35; transform: scaleX(-1); z-index: 2; display: none; }
+</style>
+</head>
+<body>
+<div id="giris">
+  <h1>ODAK</h1>
+  <div class="acilim">Otomatik, Doğrudan, Anlık Konumlama</div>
+  <p>Kamera açılınca model ekranın neresine baktığınızı kendisi tahmin eder. Hiçbir şey sorulmaz, kalibrasyon yoktur ve
+     <b>hiçbir veri kaydedilmez ya da gönderilmez</b>; görüntü yalnız bu tarayıcıda işlenir.</p>
+  <button id="basla">Başlat</button>
+  <div id="hata"></div>
+</div>
+<div id="izgara"></div>
+<div id="nokta"></div>
+<div id="bilgi"></div>
+<div id="durum"></div>
+<video id="video" playsinline muted></video>
+
+<script src="/wg_yama.js"></script>
+<script src="/re_yama.js"></script>
+<script src="/karma.js"></script>
+<script src="/bas_arindir.js"></script>
+<script src="/common.js"></script>
+<script src="/kalite.js"></script>
+<script src="/kamera_mod.js"></script>
+<script src="/kirpma.js"></script>
+<script src="/gaze.js"></script>
+<script src="/odak_model.js"></script>
+<script>
+// ODAK sayfası (11.12, kullanıcı kararı): yalnız bakış yakalama. Sorulan bir şey, kalibrasyon ve veri kaydı yok; model ne tahmin
+// ediyorsa nokta oraya gider. Model girdisi bakış testindeki kare kaydıyla aynı (re + p3: kare_kayit.js satir()).
+// ?surum=N ile belirli sürüm; verilmezse surumler.json'daki son sürüm (odak_egit.py yazar), o da yoksa 1
+const SURUM_ISTEK = new URLSearchParams(location.search).get("surum");
+const P3 = ["yaw", "pitch", "roll", "dist", "tx", "ty", "tz"];
+// $ (querySelector) common.js'ten gelir; burada yeniden tanımlamak bütün betiği durduruyordu (11.12: "Başlat" çalışmadı)
+let M = null, gaze = null, sonT = null, sayac = [], fx = null, fy = null;
+
+function izgaraKur() {
+  const z = $("#izgara"); z.innerHTML = "";
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+    const d = document.createElement("div");
+    Object.assign(d.style, { left: `${c * 100 / 3}%`, top: `${r * 100 / 3}%`, width: `${100 / 3}%`, height: `${100 / 3}%` });
+    z.append(d);
+  }
+}
+
+async function basla() {
+  $("#basla").disabled = true; $("#hata").textContent = "";
+  try {
+    let surum = SURUM_ISTEK;
+    if (!surum) {
+      try { const l = await fetch("/odak/surumler.json", { cache: "no-store" }); surum = l.ok ? String((await l.json()).son ?? 1) : "1"; }
+      catch { surum = "1"; }
+    }
+    const r = await fetch(`/odak/odak${encodeURIComponent(surum)}.json`, { cache: "no-store" });
+    if (!r.ok) throw new Error(`ODAK-${surum} model dosyası bulunamadı`);
+    M = Odak.yukle(await r.json());
+    try { await document.documentElement.requestFullscreen?.(); } catch {}   // eğitim verisi çoğunlukla tam ekrandan
+    const video = $("#video");
+    const stream = window.KameraMod ? (await KameraMod.ac({})).stream
+      : await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" }, audio: false });
+    video.srcObject = stream; await video.play();
+    gaze = new GazeTracker(video, { onStatus: () => {} });
+    gaze.sahip = { ders: "odak", sid: null };   // kayıtlı başka bir kalibrasyon yüklenmez
+    gaze.reKayit = true;                         // göz kesiti (re) her yüzlü karede
+    await gaze.load();
+    fx = new OneEuro(0.4, 3); fy = new OneEuro(0.4, 3);   // birim 0-1 (piksel değil): beta buna göre
+    $("#giris").style.display = "none"; $("#bilgi").style.display = "block"; video.style.display = "block";
+    izgaraKur(); requestAnimationFrame(dongu);
+  } catch (e) {
+    $("#hata").textContent = `Başlatılamadı: ${e.message || e}`; $("#basla").disabled = false;
+  }
+}
+
+function dongu() {
+  requestAnimationFrame(dongu);
+  const l = gaze?.latest, simdi = performance.now() / 1000;
+  const yuz = l && simdi - l.t < 0.5;
+  $("#durum").style.display = yuz ? "none" : "block";
+  $("#durum").textContent = "Yüz görünmüyor: kameraya dönün";
+  if (!yuz) { $("#nokta").style.opacity = ".25"; return; }
+  if (l.t === sonT) return;
+  sonT = l.t;
+  if (l.blink || !l.re) return;   // göz kırpmada son nokta kalır
+  const ps = (l.pose3K || l.yuz2dK || l.kureK) ? l.pose3K : l.pose3;   // kayıttaki p3 ile aynı seçim
+  const t = Odak.tahmin(M, l.re, ps ? P3.map((k) => ps[k]) : null);
+  if (!t) return;
+  const x = Math.min(Math.max(fx.f(t[0], l.t), 0), 1), y = Math.min(Math.max(fy.f(t[1], l.t), 0), 1);
+  const n = $("#nokta"); n.style.display = "block"; n.style.opacity = "1";
+  n.style.left = `${x * innerWidth}px`; n.style.top = `${y * innerHeight}px`;
+  const hucre = Math.min(2, Math.floor(y * 3)) * 3 + Math.min(2, Math.floor(x * 3));
+  [...$("#izgara").children].forEach((d, i) => d.classList.toggle("aktif", i === hucre));
+  sayac.push(simdi); while (sayac.length && simdi - sayac[0] > 2) sayac.shift();
+  $("#bilgi").innerHTML = `<b>ODAK-${M.bilgi.surum}</b>${(M.Ws?.length || 1) > 1 ? ` (${M.Ws.length} model ortalaması)` : ""} · ${M.bilgi.kare.toLocaleString("tr-TR")} kare, ${M.bilgi.kisi_kaydi} kişi kaydıyla eğitildi
+    (${M.bilgi.egitim_tarihi}) · ${(sayac.length / 2).toFixed(0)} tahmin/sn · kayıt yok`;
+}
+
+$("#basla").onclick = basla;
+</script>
+</body>
+</html>

@@ -216,3 +216,24 @@ Remove-Item "$env:USERPROFILE\Downloads\dersnabzi_*"
 ```powershell
 certutil -user -delstore Root "DersNabzi sinif testi CA"
 ```
+
+## 6. ODAK modelini yeni veriyle eğitmek
+
+Yeni bakış testleri geldikçe proje klasöründe tek komut (orijinal kayıtlar yalnız okunur; eski model sürümleri silinmez):
+
+```powershell
+python odak_egit.py --yeni-veri
+```
+
+1. `test_kayitlari/`'ndan yeni eğitim dosyası üretir (`outputs/egitim/egitim_YYYYMMDD.npz`).
+2. Kişi dışarıda ölçer: ölçülen kişiler o turun eğitiminde yoktur. Hata pikseldir.
+3. Bütün veriyle eğitir ve yeni sürümü yazar: `static/odak/odak<N>.json`.
+4. Sürüm listesini (`static/odak/surumler.json`) ve geçmişi (`outputs/egitim/odak_gecmis.json`) günceller, sürümleri ekrana döker.
+
+Sayfa (`/odak.html`) her zaman son sürümü açar; eski sürüm için `/odak.html?surum=1`.
+
+| Seçenek | Ne yapar |
+|---|---|
+| `--k 3` | 3 modelin ortalaması (topluluk); eğitim 3 kat sürer |
+| `--olcme` | ölçümü atlar, yalnız eğitir (hızlı) |
+| `--tur 12` | eğitim turu |

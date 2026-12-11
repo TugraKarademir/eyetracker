@@ -32,3 +32,26 @@ assert.equal(metin(kayit({ inc: 15.6 })), "15,6 inç (beyan)");
 assert.equal(metin(null), "belirtilmedi");
 assert.equal(saklaAnahtar(1920, 1080), "dn_ekran_boyu_1920x1080");
 console.log("ekran_boyu: tamam");
+
+// 4) 10.12 otomatik: sunucu kaydı (IP) önce; izin yoksa monitör adı sorulmaz; izinle ad gönderilir; bulunamazsa null
+{
+  const ko = kayit({ oto: { ad: "E2240", mm: [477, 268], inc: 21.5, kaynak: "bilgisayar" }, inc: 24, sw: 1920, sh: 1080, dpr: 1 });
+  assert.equal(ko.yontem, "otomatik"); assert.equal(ko.inc, 21.5); assert.equal(ko.pxMm, 4.0252);
+  assert.equal(metin(ko), "21,5 inç (otomatik: E2240)");
+  assert.equal(kayit({ oto: { inc: null }, inc: 24 }).yontem, "inc");   // geçersiz otomatik sonuç yok sayılır
+  const istek = [];
+  const getir = (tablo) => async (u) => { istek.push(u); return { ekran: tablo[u] ?? null }; };
+  const { otoBul } = ctx.EkranBoyu;
+  let s = await otoBul({ sw: 1920, sh: 1080, getir: getir({ "/api/ekran?w=1920&h=1080": { inc: 21.5, ad: "E2240" } }) });
+  assert.equal(s.ekran.inc, 21.5);
+  istek.length = 0;
+  let sorildi = 0;
+  const ekranlar = async () => { sorildi++; return { currentScreen: { label: "LG E2240" } }; };
+  s = await otoBul({ sw: 1280, sh: 720, dpr: 1.5, getir: getir({}), ekranlar, izinDurumu: "prompt" });
+  assert.equal(s.ekran, null); assert.equal(sorildi, 0); assert.deepEqual(istek, ["/api/ekran?w=1920&h=1080"]);   // izin sorusu çıkmaz
+  s = await otoBul({ sw: 1280, sh: 720, dpr: 1.5, getir: getir({ "/api/ekran?w=1920&h=1080&ad=LG%20E2240": { inc: 21.5 } }), ekranlar, izinIste: true });
+  assert.equal(s.ekran.inc, 21.5); assert.equal(s.ad, "LG E2240");
+  s = await otoBul({ sw: 1, sh: 1, getir: async () => { throw new Error("ağ"); }, ekranlar: null, izinIste: true });
+  assert.deepEqual({ ...s }, { ekran: null, ad: null });
+}
+console.log("ekran_boyu otomatik: tamam");

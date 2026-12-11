@@ -13,7 +13,7 @@ const { basPoz, basEtkisiOgren, basCikar } = vm.runInContext("({ basPoz, basEtki
 let tohum = 7; const rnd = () => ((tohum = (tohum * 16807) % 2147483647) / 2147483647);
 const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
 
-const d = 12, k = 6;
+const d = 12, k = 3;   // 10.12: yalnız dönme (yaw/pitch/roll)
 const Bgercek = Array.from({ length: k }, () => Array.from({ length: d }, () => gauss()));
 const kare = (bakis, p) => Array.from({ length: d }, (_, j) => bakis[j] + Bgercek.reduce((s, row, a) => s + row[j] * p[a], 0) + 0.01 * gauss());
 
@@ -31,7 +31,7 @@ const kare = (bakis, p) => Array.from({ length: d }, (_, j) => bakis[j] + Bgerce
   for (let a = 0; a < k; a++) for (let j = 0; j < d; j++) enCok = Math.max(enCok, Math.abs(E.B[a][j] / E.sd[a] - Bgercek[a][j]));
   assert.ok(enCok < 0.02, `eğim hatası ${enCok}`);
   // aynı bakış, çok farklı iki poz → çıkarınca neredeyse aynı vektör
-  const bakis = noktalar[0].bakis, p1 = [5, -3, 2, 1, 0, 4], p2 = [-6, 4, -1, -2, 3, -5];
+  const bakis = noktalar[0].bakis, p1 = [5, -3, 2], p2 = [-6, 4, -1];
   const a1 = basCikar(E, kare(bakis, p1), p1), a2 = basCikar(E, kare(bakis, p2), p2);
   const fark = Math.max(...a1.map((v, j) => Math.abs(v - a2[j]))), ham = Math.max(...kare(bakis, p1).map((v, j) => Math.abs(v - kare(bakis, p2)[j])));
   assert.ok(fark < 0.2 && ham > 5, `çıkarılmış fark ${fark}, ham fark ${ham}`);
@@ -48,8 +48,9 @@ const kare = (bakis, p) => Array.from({ length: d }, (_, j) => bakis[j] + Bgerce
   assert.equal(basCikar(E, v.slice(1), P[0]), null);
   assert.equal(basCikar(null, v, P[0]), null);
   assert.equal(basEtkisiOgren([{ X: [v, v], P: [P[0], P[1]] }]), null);   // grup başına en az 3 kare
-  assert.deepEqual([...basPoz({ pose3: { yaw: 1, pitch: 2, roll: 3, tx: 4, ty: 5, tz: 6 } })], [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual([...basPoz({ pose3: { yaw: 1, pitch: 2, roll: 3, tx: 4, ty: 5, tz: 6 } })], [1, 2, 3]);   // öteleme alınmaz
   assert.equal(basPoz({ pose3: { yaw: 1, pitch: NaN, roll: 3, tx: 4, ty: 5, tz: 6 } }), null);
+  assert.equal(basCikar({ ...E, B: [...E.B, E.B[0], E.B[0], E.B[0]] }, v, P[0]), null);   // eski 6 pozlu model
   assert.equal(basPoz({}), null);
 }
 console.log("TAMAM");

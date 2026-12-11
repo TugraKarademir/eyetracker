@@ -1,11 +1,13 @@
 // Baş etkisini çıkarma (bakis_test.html "bizA", "reLA", "karmaA"). Baş turunda göz bir noktada sabitken baş çevrilir: o noktanın
 // kareleri arasındaki öznitelik farkı yalnız baştan gelir. Her öznitelik için 6 baş değerine (gzPose3: yaw/pitch/roll, tx/ty/tz)
-// doğrusal eğim öğrenilir, sonraki her karede eğim × (poz − referans poz) çıkarılır; modeller bu "başı çıkarılmış" öznitelikle kurulur.
+// doğrusal eğim öğrenilir (10.12: yalnız dönme, aşağıya bkz.), sonraki her karede eğim × (poz − referans poz) çıkarılır; modeller bu "başı çıkarılmış" öznitelikle kurulur.
 //
 // Öğrenme: her noktanın kareleri kendi ortalamasına göre merkezlenir (bakış farkı eğime karışmasın), poz sütunları z-skorlanır,
 // ridge: B = (PᵀP + λ·n·I)⁻¹ PᵀX. Öznitelik başına 6 eğim (p ≫ n olsa da her sütun ayrı 6 değişkenli regresyon, aşırı uyum yok).
 // haric: dokunulmayan sütunlar (baş açısının kendisi gibi; model başı yine görebilsin).
-const BAS_POZ = ["yaw", "pitch", "roll", "tx", "ty", "tz"];
+// 10.12 (kullanıcı kararı): öteleme (tx/ty/tz) çıkarıldı. Baş turunda baş dönerken yer de değiştiriyor; iki hareket neredeyse
+// birlikte olduğu için model ayıramıyor, öteleme eğimleri hatayı büyütüyordu (bizA kontrolde 244 px, izlemede 1.301 px).
+const BAS_POZ = ["yaw", "pitch", "roll"];
 
 function basPoz(b) {
   const p = b && b.pose3; if (!p) return null;
@@ -61,7 +63,7 @@ function basEtkisiOgren(gruplar, { lam = 0.05, haric = [] } = {}) {
 
 // v: öznitelik vektörü, p: o karenin pozu (basPoz). Dönüş: başı çıkarılmış kopya; E yoksa, boy uymuyorsa ya da poz yoksa null.
 function basCikar(E, v, p) {
-  if (!E || !v || !p || v.length !== E.d) return null;
+  if (!E || !v || !p || v.length !== E.d || E.B?.length !== BAS_POZ.length || p.length !== BAS_POZ.length) return null;   // eski (6 pozlu) model kullanılmaz
   const k = BAS_POZ.length, z = new Float64Array(k);
   for (let a = 0; a < k; a++) z[a] = (p[a] - E.ref[a]) / E.sd[a];
   const o = new Float32Array(E.d);

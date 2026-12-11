@@ -604,7 +604,12 @@ class GazeTracker {
         if (iste) {
           const mt = this._meta?.mediaTime;
           this.latest.reBmt = Number.isFinite(mt) ? Math.round(mt * 1000) / 1000 : null;
-          try { this.latest.reB = reBuyukKesit(this.video, lmT.map((q) => [q.x * TW, q.y * TH])); } catch { this.latest.reB = null; }
+          const pT = lmT.map((q) => [q.x * TW, q.y * TH]);
+          // 10.12: büyük + normalize kesit tek piksel okumasıyla (re_yama.js reEgitimKesitleri); süre diag.kesitMs'e
+          const tk = performance.now();
+          try { const E = reEgitimKesitleri(this.video, pT); this.latest.reB = E.reB; this.latest.reN = E.reN; }
+          catch { this.latest.reB = null; this.latest.reN = null; }
+          if (this.diag) { this.diag.kesitMs = (this.diag.kesitMs || 0) + (performance.now() - tk); this.diag.kesitN = (this.diag.kesitN || 0) + 1; }
         }
       }
       // İsteğe bağlı kanca (bakış testi: yakın göz). Aynı karenin landmark pikselleriyle çağrılır.

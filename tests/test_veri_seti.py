@@ -56,11 +56,37 @@ class VeriSeti(unittest.TestCase):
         self.assertEqual(veri_seti.ozet(self.con, self.d)["ozet"], o)
         self.assertTrue(os.path.exists(os.path.join(self.d, veri_seti.ONBELLEK_AD)))
 
+    def test_farkli_ad_ve_ders(self):
+        # ikinci kayıt: genel adlı ("Katılımcı 2"), kodsuz
+        json.dump({"ders": "D1", "sid": "s2", "ad": "Katılımcı 2", "kareKimlik": "20261209_120000_eeeeee", "baslik": {},
+                   "kareler": [{"a": "kontrol", "h": [1, 2, 3]}]},
+                  open(os.path.join(self.d, "20261209_120000_eeeeee_kare.json"), "w"))
+        r = veri_seti.ozet(self.con, self.d)
+        self.assertEqual((r["ozet"]["kisi"], r["ozet"]["farkli_ad"], r["ozet"]["genel_ad"]), (2, 1, 1))
+        self.assertEqual([(d["ders"], d["ad"], d["kayit"], d["test"], d["etiketli"]) for d in r["dersler"]], [("D1", "Ders", 2, 2, 3)])
+
+    def test_gzip_kare_okunur(self):
+        import gzip as gz
+        with gz.open(os.path.join(self.d, "20261210_100000_ffffff_kare.json.gz"), "wt", encoding="utf-8") as f:
+            json.dump({"ders": "D1", "sid": "s9", "ad": "Ayşe", "kareKimlik": "20261210_100000_ffffff", "kareler": [{"a": "kontrol", "h": [1, 2, 3]}]}, f)
+        r = veri_seti.ozet(self.con, self.d)
+        self.assertEqual((r["ozet"]["test"], r["ozet"]["etiketli"]), (2, 3))
+
     def test_bozuk_dosya(self):
         open(os.path.join(self.d, "20261209_110000_dddddd_kare.json"), "w").write("{bozuk")
         r = veri_seti.ozet(self.con, self.d)
         self.assertEqual(len(r["hatali"]), 1)
         self.assertEqual(r["ozet"]["test"], 1)
+
+
+class DikkatSoru(unittest.TestCase):
+    def test_ozet(self):
+        d = tempfile.mkdtemp(); os.makedirs(os.path.join(d, "ders_olay"))
+        O = [[1, "dikkatSoru", {"cevap": "evet", "ms": 900}], [2, "dikkatSoru", {"cevap": "hayir"}],
+             [3, "dikkatSoru", {"cevap": None}], [4, "dikkatSoru", {"cevap": "uydurma"}]]
+        open(os.path.join(d, "ders_olay", "D1_s1.jsonl"), "w").write(json.dumps({"olaylar": O}) + "\n")
+        r = yonetim.kamera_isik(d, "D1", "s1")
+        self.assertEqual(r["dikkatSoru"], {"sorulan": 4, "evet": 1, "hayir": 1, "cevapsiz": 2})
 
 
 if __name__ == "__main__":

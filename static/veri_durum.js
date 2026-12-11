@@ -43,6 +43,7 @@
   function ekranMetin(e) {
     if (!e) return null;
     if (e.yontem === "bilmiyorum") return "ekran boyu: bilmiyor";
+    if (e.yontem === "otomatik") return `${virgul(e.inc)} inç (otomatik${e.ad ? `: ${e.ad}` : ""})`;
     if (e.yontem === "kart") return `${virgul(e.kartInc)} inç (kart)${e.inc ? ` · beyan ${virgul(e.inc)}` : ""}`;
     return `${virgul(e.inc)} inç (beyan)`;
   }

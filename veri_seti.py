@@ -12,6 +12,7 @@ Büyük dosyalar bir kez okunur; dosya başına özet (ad, boyut, değişme zama
 Bütün sayılar kayıtlardan sayılır; değer yoksa None (uydurulmaz).
 """
 import glob
+import gzip
 import json
 import os
 import re
@@ -56,7 +57,8 @@ KISI_ESIK = {"alt": 20, "ust": 30, "not": "Ön-eğitimli modeli bizim veriyle uy
 
 
 def _oku(yol):
-    with open(yol, encoding="utf-8") as f:
+    ac = gzip.open if yol.endswith(".gz") else open   # 10.12: yeni kare dosyaları gzip (<kimlik>_kare.json.gz)
+    with ac(yol, "rt", encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -174,7 +176,7 @@ def ozet(con, test_dir):
             if m:
                 ana.setdefault(m.group(1), []).append(y)
         testler = []
-        for y in sorted(glob.glob(os.path.join(test_dir, "*_kare.json"))):
+        for y in sorted(glob.glob(os.path.join(test_dir, "*_kare.json")) + glob.glob(os.path.join(test_dir, "*_kare.json.gz"))):
             k = _onbellekli(onb, y, _kare_ozet, yeni)
             if "hata" in k:
                 testler.append(k)
@@ -216,8 +218,24 @@ def _kisi(ogr, ders, sid, ad):
     return f"ad:{(ad or '?').strip().lower()}", ad, None
 
 
+# "Katılımcı 3", "1" gibi genel adlar kişiyi tanıtmaz: farklı ad sayımına girmez (10.12)
+GENEL_AD = re.compile(r"^\s*(kat[ıi]l[ıi]mc[ıi]\s*\d*|\d+)\s*$", re.I)
+
+
+def _dersler(con):
+    try:
+        return {r["code"]: (r["name"], r["created"]) for r in con.execute("SELECT code, name, created FROM lessons")}
+    except Exception:
+        return {}
+
+
+def _ad_anahtar(ad):
+    return " ".join((ad or "").replace("İ", "i").replace("I", "ı").lower().split())
+
+
 def _birlestir(con, testler, ders_kare, ders_olcum):
     ogr = _ogrenciler(con)
+    dersler, ders_ozet = _dersler(con), {}
     kisiler, asama, alan, tarih = {}, {}, {k: 0 for k in ALAN_AD}, {}
     boyut, hatali = {}, []
     top_et = top_kare = top_bayt = 0
@@ -228,7 +246,10 @@ def _birlestir(con, testler, ders_kare, ders_olcum):
             continue
         anahtar, ad, pc = _kisi(ogr, t.get("ders"), t.get("sid"), t.get("ad"))
         gun = t["dosya"][:8]
-        k = kisiler.setdefault(anahtar, {"ad": ad, "kod": pc, "test": 0, "biten": 0, "etiketli": 0, "kare": 0,
+        dk = t.get("ders") or "?"
+        do = ders_ozet.setdefault(dk, {"ders": dk, "ad": dersler.get(dk, (None, None))[0], "kayit": set(), "test": 0, "etiketli": 0})
+        do["kayit"].add(anahtar); do["test"] += 1; do["etiketli"] += t["etiketli"]
+        k = kisiler.setdefault(anahtar, {"ders": t.get("ders"), "ad": ad, "kod": pc, "test": 0, "biten": 0, "etiketli": 0, "kare": 0,
                                           "gunler": set(), "kamera": set(), "gozluk": set(), "gl": []})
         k["test"] += 1
         k["etiketli"] += t["etiketli"]
@@ -258,16 +279,19 @@ def _birlestir(con, testler, ders_kare, ders_olcum):
     kl = []
     for kk, k in kisiler.items():
         gl = sorted(k["gl"])
-        kl.append({"kisi": kk, "ad": k["ad"], "kod": k["kod"], "test": k["test"], "biten": k["biten"],
+        kl.append({"kisi": kk, "ders": k["ders"], "ders_ad": dersler.get(k["ders"], (None, None))[0], "ad": k["ad"], "kod": k["kod"], "test": k["test"], "biten": k["biten"],
                    "etiketli": k["etiketli"], "kare": k["kare"], "gun": len(k["gunler"]),
                    "kamera": sorted(k["kamera"]), "gozluk": sorted(k["gozluk"]),
                    "gl_medyan": gl[len(gl) // 2] if gl else None})
     kl.sort(key=lambda x: -x["etiketli"])
     hzler.sort()
     dk_n = sum(x.get("n", 0) for x in ders_kare)
+    ozel = [k for k in kl if not k["kod"] and not GENEL_AD.match(k["ad"] or "")]
+    farkli_ad = len({_ad_anahtar(k["ad"]) for k in ozel}) + len({k["kod"] for k in kl if k["kod"]})
     return {
         "ozet": {
-            "kisi": len(kl), "kisi_biten": sum(1 for x in kl if x["biten"]), "kisi_cok_gun": sum(1 for x in kl if x["gun"] > 1),
+            "kisi": len(kl), "farkli_ad": farkli_ad, "genel_ad": sum(1 for k in kl if not k["kod"] and GENEL_AD.match(k["ad"] or "")),
+            "kisi_biten": sum(1 for x in kl if x["biten"]), "kisi_cok_gun": sum(1 for x in kl if x["gun"] > 1),
             "test": sum(x["test"] for x in kl), "test_biten": sum(x["biten"] for x in kl),
             "etiketli": top_et, "kare": top_kare, "bayt": top_bayt,
             "hz_medyan": hzler[len(hzler) // 2] if hzler else None,
@@ -280,6 +304,8 @@ def _birlestir(con, testler, ders_kare, ders_olcum):
                   "pct": round(100 * alan.get(s, 0) / top_et) if top_et else None} for s in ALAN_AD],
         "tarih": [{"gun": g, "etiketli": n} for g, n in sorted(tarih.items())],
         "kisiler": kl,
+        "dersler": sorted(({**d, "kayit": len(d["kayit"]), "tarih": dersler.get(d["ders"], (None, None))[1]} for d in ders_ozet.values()),
+                          key=lambda d: d["tarih"] or 0),
         "referans": REFERANS, "kisi_esik": KISI_ESIK,
         "hatali": hatali,
     }
