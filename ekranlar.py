@@ -16,7 +16,8 @@ import threading
 import time
 
 _KILIT = threading.Lock()
-_GENEL_AD = re.compile(r"generic|pnp|default|varsay[ıi]lan|internal|dahili|built-?in", re.I)
+# 14.12: dizüstünün kendi ekranı ("Yerleşik Retina Ekran", "Built-in Retina Display", "Color LCD") model adı değil; boyut söylemez
+_GENEL_AD = re.compile(r"generic|pnp|default|varsay[ıi]lan|internal|dahili|built-?in|yerle[şs]ik|retina|color lcd", re.I)
 
 
 def ad_anahtar(ad):

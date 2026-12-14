@@ -438,7 +438,7 @@ def public_student(s, t):
         "ayriSn": round(t - s["ayri_since"]) if s.get("ayri_since") and online else None,   # sekme gizli / odak başka yerde, kaç sn'dir
         "hand": s["hand"],
         "lowFor": round(t - s["low_since"]) if s["low_since"] else 0,
-        "gazeCal": m.get("gazeCal", False), "gazeRegion": m.get("gazeRegion"),
+        "gazeCal": m.get("gazeCal", False), "gazeRegion": m.get("gazeRegion"), "bakisDurum": s.get("bakis_durum"),
         "materialPct": material_pct(s["samples"][-30:]),
         "ekran": s.get("ekran"),
         "hse": m.get("hse"),
@@ -547,6 +547,9 @@ HAM_MAX_BAYT = 4096
 HSE_DURUM = ("kapali", "sekme_gizli", "el_ortuyor", "yuz_yok", "hata", "olcum_yok", "eski")
 
 
+BAKIS_DURUM = ("model_yok", "ekran_degisti", "takip_yok", "kaba", "pencere_kucuk", "yer_olculmedi", "aktif")
+
+
 def temiz_ham(h):
     """Hata durumunda None döner: ham alan hiçbir zaman ölçümün kaydını engellemez."""
     try:
@@ -582,6 +585,10 @@ def _temiz_ham(h):
     out = {}
     for k, v in h.items():
         if not anahtar(k):
+            continue
+        if k == "bakisDurum":   # 14.12: bakış neden gelmiyor (static/gaze.js durumKodu); yalnız bilinen değerler
+            if v in BAKIS_DURUM:
+                out[k] = v
             continue
         if k == "hseDurum":   # 09.12: HSE gelmeme nedeni (static/dikkat_karar.js hseNeden); yalnız bilinen değerler
             if v in HSE_DURUM:
@@ -648,6 +655,55 @@ def gaze_agg(online):
             "onMaterial": round(100 * regions["materyal"] / n) if n else None}
 
 
+ODAK_SURUMLER = os.path.join(STATIC, "odak", "surumler.json")
+ODAK_GECMIS = os.path.join(ROOT, "outputs", "egitim", "odak_gecmis.json")
+
+
+def odak_egitimleri():
+    """Yönetim (Derin öğrenme) için ODAK eğitimleri: sürümler (static/odak/surumler.json) ve eğitim geçmişi (ölçüm ayrıntısı).
+    Dosya yoksa ya da bozuksa ilgili alan boş/None; hiçbir değer tahminle doldurulmaz."""
+    def oku(yol):
+        try:
+            with open(yol, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+    s, g = oku(ODAK_SURUMLER), oku(ODAK_GECMIS)
+    surumler = s.get("surumler") if isinstance(s, dict) and isinstance(s.get("surumler"), list) else []
+    gecmis = {x.get("surum"): x for x in g if isinstance(x, dict)} if isinstance(g, list) else {}
+    out = []
+    for v in surumler:
+        if not isinstance(v, dict):
+            continue
+        o = (gecmis.get(v.get("surum")) or {}).get("olcum")
+        out.append({**v, "olcum": o if isinstance(o, dict) else None,
+                    "dosya_var": os.path.isfile(os.path.join(STATIC, "odak", f"odak{v.get('surum')}.json"))})
+    return {"son": s.get("son") if isinstance(s, dict) else None, "surumler": out}
+
+
+POLL_SURE = 20   # sn: evet/hayır sorusunun açık kaldığı süre
+UYGUNSUZ_ESIK = 3   # 14.12 (kullanıcı kararı): aynı öğrencide bu dersteki uygunsuz el hareketi bu sayıyı AŞARSA (4., 5., ...) öğretmene gider
+YARDIM_ONAY_METNI = "✓ Ayarlarınız kaydedildi"   # yardım işaretinin gizli onayı (kullanıcı kararı 14.12); sıradan görünmeli
+
+
+def yardim_acik(cls):
+    """Öğretmenin henüz "Gördüm" demediği yardım uyarıları (yalnız öğretmen anlık görüntüsüne ve öğretmene giden mesaja girer)."""
+    return [{k: y[k] for k in ("id", "name", "t", "son", "n")} for y in cls.get("yardim", []) if not y["goruldu"]]
+
+
+def poll_ozet(cls, t):
+    """Öğretmen paneli için son evet/hayır sorusu: sayılar (baş hareketiyle / tıklamayla), cevapsız çevrim içi öğrenci. Soru yoksa None."""
+    p = cls.get("poll")
+    if not p:
+        return None
+    A = list(p["answers"].values())
+    say = lambda c, h=None: sum(1 for a in A if a["answer"] == c and (h is None or a["how"] == h))
+    online = [x for x in cls["students"].values() if not x["demo"] and (t - x["last_seen"]) < OFFLINE_AFTER]   # demo öğrenci cevap vermez
+    return {"id": p["id"], "text": p["text"], "acik": t <= p["until"], "kalan": max(0, round(p["until"] - t)),
+            "evet": say("evet"), "hayir": say("hayir"), "evetBas": say("evet", "bas"), "hayirBas": say("hayir", "bas"),
+            "cevapsiz": sum(1 for x in online if x["id"] not in p["answers"])}
+
+
 def snapshot(cls, t):
     agg = aggregate(cls, t)
     return {
@@ -659,8 +715,24 @@ def snapshot(cls, t):
                            key=lambda x: (not x["online"], x["attention"] is None, x["attention"] or 0)),
         "timeline": cls["timeline"][-120:],
         "reactions": cls["reaction_counts"],
+        "poll": poll_ozet(cls, t),
+        "yardim": yardim_acik(cls),
         "heat": norm_heat(cls["heat_demo"] if agg["demo"] else cls["heat_live"]),
+        "scrHeat": norm_heat(cls.get("scr_live") or []), "scrSize": [SX, SY],
+        # 14.12: ders boyunca birikimli ısılar (ek; anlık olanların yanında)
+        "kum": kum_ozet(cls),
+        "heatTotal": norm_heat(cls.get("heat_total") or []), "scrHeatTotal": norm_heat(cls.get("scr_total") or []),
     }
+
+
+def kum_ozet(cls):
+    """Ders boyu sınıf ortalaması (gerçek öğrencilerin bütün ölçümleri): dikkat, enerji, duygu yüzdeleri. Ölçüm yoksa None."""
+    k = cls.get("kum")
+    if not k or not k["attN"]:
+        return None
+    n = sum(k["emo"].values())
+    return {"attention": round(k["att"] / k["attN"]), "energy": round(k["en"] / k["enN"]) if k["enN"] else None,
+            "emotions": {e: round(100 * v / n) for e, v in k["emo"].items()} if n else {}, "n": k["attN"]}
 
 
 def norm_heat(grid):
@@ -698,8 +770,14 @@ def ogrenci_isi(s, gaze):
     del son[:-SON_NOKTA]
 
 
-def ogrenci_ayrinti(s, t):
-    """Öğretmen panelindeki öğrenci ayrıntısı (yalnız sayılar; görüntü yok)."""
+# Öğretmen panelindeki öğrenci ayrıntısında gösterilmeyen olaylar (kullanıcı kararı 14.12): yardım işareti yalnız ayrı özel kutuda;
+# uygunsuz el hareketi ayrıntıda gösterilmez (öğretmene yalnız UYGUNSUZ_ESIK aşılınca ayrı bildirim gider). "Gördüm" kaydı da yardım işaretini ele vereceği için dışarıda.
+AYRINTI_GIZLI_OLAY = ("yardim", "yardim_goruldu", "uygunsuz")
+
+
+def ogrenci_ayrinti(s, t, code=None):
+    """Öğretmen panelindeki öğrenci ayrıntısı (yalnız sayılar; görüntü yok). code verilirse kalıcı kayıttan bu dersteki olayları
+    (en yenisi önce; gizli türler hariç) ve bellekte yoksa son kalibrasyon özeti eklenir. Kayıtta olmayan "veri yok" kalır (None / [])."""
     sayfa = s.get("scr_heat") or []
     ici = sum(sayfa)
     disari = s.get("scr_disari", 0)
@@ -715,7 +793,23 @@ def ogrenci_ayrinti(s, t):
         "kurulum": s.get("kurulum"), "kal": s.get("kal"),
         "hands": s["hand_count"], "messages": s["chat_count"], "reactions": s["reactions"],
         "metrics": {k: s["metrics"].get(k) for k in ("face", "lookingAway", "eyesClosed", "tabHidden", "odakYok", "hse")},
+        "olaylar": ogrenci_olaylari(code, s) if code else [],
+        **({"kal": son_kal_ozet(code, s)} if code and not s.get("kal") else {}),
     }
+
+
+def ogrenci_olaylari(code, s):
+    if s.get("demo"):
+        return []   # demo öğrencinin olayı kayda yazılmaz
+    return kayit.ogrenci_olaylari(KAYIT, code, s["id"], haric=AYRINTI_GIZLI_OLAY)
+
+
+def son_kal_ozet(code, s):
+    """Bellekte kalibrasyon özeti yoksa (ör. sunucu yeniden başladı) kalıcı kayıttaki son rapordan; o da yoksa None."""
+    if s.get("demo"):
+        return None
+    r = kayit.son_kalibrasyon(KAYIT, code, s["id"])
+    return kal_ozet(r[1], r[0]) if r else None
 
 
 def add_alert(cls, kind, text, key, t, cooldown=60, demo=False):
@@ -846,8 +940,22 @@ def record_metrics(cls, s, m, t, gaze=None):
             mat = round(gaze["share"].get("materyal", 0), 2)
         add_heat(cls, gaze["pts"], demo=s["demo"])
         ogrenci_isi(s, gaze)
+        if not s["demo"]:   # 14.12: sınıf geneli sayfa ısısı (ana panelde materyal ısısının yanında; son ~10 sn, aynı sönümle)
+            sl = cls.setdefault("scr_live", [0.0] * (SX * SY))
+            st = cls.setdefault("scr_total", [0.0] * (SX * SY))   # ders boyunca (sönmez; ders dosyasıyla saklanır)
+            for _, x, y in gaze.get("scr") or []:
+                if 0 <= x < 1 and 0 <= y < 1:
+                    i = int(y * SY) * SX + int(x * SX)
+                    sl[i] += 1; st[i] += 1
     en = m.get("energy")
     s["samples"].append([round(t, 1), round(m["attention"]), round(en) if en is not None else None, m.get("emotion"), mat])
+    if not s["demo"]:   # 14.12: ders boyu birikimli sınıf değerleri (ölçülmeyen enerji/duygu sayılmaz; ders dosyasıyla saklanır)
+        k = cls.setdefault("kum", {"att": 0.0, "attN": 0, "en": 0.0, "enN": 0, "emo": {}})
+        k["att"] += m["attention"]; k["attN"] += 1
+        if en is not None:
+            k["en"] += en; k["enN"] += 1
+        if m.get("emotion"):
+            k["emo"][m["emotion"]] = k["emo"].get(m["emotion"], 0) + 1
     if m["attention"] < LOW_ATT:
         if not s["low_since"]:
             s["low_since"] = t
@@ -907,6 +1015,8 @@ def ticker():
                 cikis_tespit(cls, t)
                 cls["heat_live"] = [v * HEAT_DECAY for v in cls["heat_live"]]
                 cls["heat_demo"] = [v * HEAT_DECAY for v in cls["heat_demo"]]
+                if cls.get("scr_live"):
+                    cls["scr_live"] = [v * HEAT_DECAY for v in cls["scr_live"]]
                 agg = aggregate(cls, t)
                 if take_tl and agg["present"]:
                     class_alerts(cls, agg, t)
@@ -1508,8 +1618,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.err("geçersiz uzunluk")
         if n > KARE_MAX_BYTES:
             return self.err(f"kare verisi çok büyük ({n} bayt, sınır {KARE_MAX_BYTES}); kırpılmadı, yazılmadı", 413)
+        ham = self.rfile.read(n)
+        # 14.12: tarayıcı gövdeyi gzip'leyip gönderebilir (Content-Encoding: gzip; Mac'te 148 MB'lık düz gönderim 73 sn sürüyordu).
+        # Açılmış hâli de aynı sınıra tabi (sıkıştırma bombasına karşı sınırı aşan okunmaz).
+        if (self.headers.get("Content-Encoding") or "").strip().lower() == "gzip":
+            try:
+                with gzip.GzipFile(fileobj=io.BytesIO(ham)) as g:
+                    acik = g.read(KARE_MAX_BYTES + 1)
+            except (OSError, EOFError):
+                return self.err("gzip açılamadı")
+            if len(acik) > KARE_MAX_BYTES:
+                return self.err(f"kare verisi açılınca çok büyük (sınır {KARE_MAX_BYTES}); kırpılmadı, yazılmadı", 413)
+            ham = acik
         try:
-            b = json.loads(self.rfile.read(n).decode("utf-8"))
+            b = json.loads(ham.decode("utf-8"))
         except (ValueError, UnicodeDecodeError, RecursionError):
             return self.err("Geçersiz JSON")
         if not isinstance(b, dict) or not isinstance(b.get("kareler"), list):
@@ -1528,8 +1650,8 @@ class Handler(BaseHTTPRequestHandler):
             eski = yol[:-3]   # aynı kimliğin sıkıştırılmamış eski kopyası (sunucu güncellenmeden önce gelmişse) kalmasın
             if os.path.exists(eski):
                 os.remove(eski)
-        print(f"[testlog] kare verisi {ad} ({len(b['kareler'])} kare, {n} bayt)")
-        self.send_json({"ok": True, "dosya": ad, "bayt": n, "kare": len(b["kareler"])})
+        print(f"[testlog] kare verisi {ad} ({len(b['kareler'])} kare, {len(ham)} bayt, ağdan {n} bayt)")
+        self.send_json({"ok": True, "dosya": ad, "bayt": len(ham), "ag_bayt": n, "kare": len(b["kareler"])})
 
     def ders_olcum(self):
         """Ders sırasındaki bakış hatası ölçümleri (ders içi / ders sonu kontrol noktası, tıklama hatası): her öğe bir satır olarak
@@ -1646,7 +1768,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_dosya(f.read(), "application/json", ad)
         if yol == "veri_paketi":
             return self.send_dosya(veri_paketi(), "application/zip", time.strftime("dersnabzi_veri_%Y%m%d_%H%M.zip"))
-        if yol not in ("dersler", "ders", "ogrenci", "karsilastirma", "katilimcilar", "csv", "ogretmenler", "kalibrasyonlar"):
+        if yol == "odak":   # 14.12: ODAK modeli eğitim sürümleri (odak_egit.py yazar); yoksa boş liste (uydurma yok)
+            return self.send_json(odak_egitimleri())
+        # 14.12: "veri_seti" listede yoktu, Derin öğrenme sayfası 404 alıyordu
+        if yol not in ("dersler", "ders", "ogrenci", "karsilastirma", "katilimcilar", "csv", "ogretmenler", "kalibrasyonlar", "veri_seti"):
             return self.err("Bulunamadı", 404)
         # Yönetim okumaları LOCK almaz: istek başına salt okunur bağlantı (WAL), canlı dersi dondurmaz
         try:
@@ -1858,7 +1983,7 @@ class Handler(BaseHTTPRequestHandler):
                 s = cls["students"].get(q.get("id", ""))
                 if not s:
                     return self.err("Öğrenci bulunamadı", 404)
-                return self.send_json(ogrenci_ayrinti(s, now()))
+                return self.send_json(ogrenci_ayrinti(s, now(), cls["code"]))
         if u.path.startswith("/api/admin/"):
             return self.admin_get(u.path[len("/api/admin/"):], q)
         if u.path == "/api/testlog/export.csv":
@@ -2088,6 +2213,7 @@ class Handler(BaseHTTPRequestHandler):
                "away": int(m["lookingAway"]) if m["lookingAway"] is not None else None, "eyes_closed": int(m["eyesClosed"]), "tab_hidden": int(m["tabHidden"])}
         row.update(kayit_bakis(b.get("gaze"), parsed))
         row["ham"] = temiz_ham(b.get("ham"))   # isteğe bağlı; yoksa/bozuksa NULL, ölçüm yine kaydedilir
+        s["bakis_durum"] = (row["ham"] or {}).get("bakisDurum")   # 14.12: öğretmen panelinde ısı/bölge boşsa nedeni
         if hse:   # HSEmotion sonucu (temiz_hse doğruladı) kalıcı kayda da girer (önceden yalnız canlı görünümdeydi); ham yoksa tek başına
             row["ham"] = {**(row["ham"] or {}), "hse": hse}
         kayit.ornek_ekle(KAYIT, cls["code"], s["id"], t, row)
@@ -2138,8 +2264,50 @@ class Handler(BaseHTTPRequestHandler):
                 return self.err("Geçersiz tepki")
             s["reactions"] += 1
             cls["reaction_counts"][r] = cls["reaction_counts"].get(r, 0) + 1
-            kayit.olay_ekle(KAYIT, cls["code"], s["id"], t, "reaction", {"emoji": r})
-            push(cls, {"type": "reaction", "emoji": r, "name": s["name"]}, role="teacher")
+            el = b.get("how") == "el"   # 14.12: kamerada el işaretiyle mi (👍/👎) düğmeyle mi
+            gec = b.get("gecikme") if isinstance(b.get("gecikme"), int) and not isinstance(b.get("gecikme"), bool) else None
+            kayit.olay_ekle(KAYIT, cls["code"], s["id"], t, "reaction", {"emoji": r, "how": "el" if el else "tik", "gecikme": gec})
+            push(cls, {"type": "reaction", "emoji": r, "name": s["name"], "how": "el" if el else "tik", "gecikme": gec}, role="teacher")
+        elif typ == "yardim" and s:
+            # 14.12 (kullanıcı kararı): evrensel yardım işareti. YALNIZ öğretmene gider; öğrenciye ve diğer öğrencilere hiçbir şey
+            # gönderilmez. Kalıcı kayda yazılır (ders, öğrenci, saat; "Gördüm" saati ayrıca). Aynı öğrencinin açık uyarısı varsa
+            # yenisi eklenmez, saati güncellenir.
+            Y = cls.setdefault("yardim", [])
+            acik = next((y for y in Y if y["sid"] == s["id"] and not y["goruldu"]), None)
+            if acik:
+                acik["son"] = t; acik["n"] += 1
+            else:
+                acik = {"id": f"y{int(t * 1000)}", "sid": s["id"], "name": s["name"], "t": t, "son": t, "n": 1, "goruldu": None}
+                Y.append(acik)
+            kayit.olay_ekle(KAYIT, cls["code"], s["id"], t, "yardim", {"id": acik["id"]})
+            push(cls, {"type": "yardim", "yardim": yardim_acik(cls)}, role="teacher")
+        elif typ == "dikkat_cevap" and s:
+            # 14.12: dikkat yoklaması cevabı (evet/hayir; cevapsız = None, uydurulmaz) yönetimde öğrencinin olaylarında görünsün
+            cevap = b.get("cevap")
+            if cevap not in ("evet", "hayir", None):
+                return self.err("Geçersiz cevap")
+            ms = b.get("ms")
+            ms = int(ms) if isinstance(ms, (int, float)) and not isinstance(ms, bool) and 0 <= ms <= 600000 else None
+            kayit.olay_ekle(KAYIT, cls["code"], s["id"], t, "dikkat_cevap", {"cevap": cevap, "ms": ms})
+        elif typ == "uygunsuz" and s:
+            # 14.12 (kullanıcı kararı): kamerada orta parmak. Her seferinde kalıcı kayda yazılır; aynı öğrencide bu derste
+            # UYGUNSUZ_ESIK'ten fazla olursa (4. ve sonrası) öğretmene kaçıncı olduğuyla gider.
+            s["uygunsuz_n"] = s.get("uygunsuz_n", 0) + 1
+            kayit.olay_ekle(KAYIT, cls["code"], s["id"], t, "uygunsuz", {"hareket": "orta_parmak", "n": s["uygunsuz_n"]})
+            if s["uygunsuz_n"] > UYGUNSUZ_ESIK:
+                push(cls, {"type": "uygunsuz", "name": s["name"], "n": s["uygunsuz_n"]}, role="teacher")
+        elif typ == "poll_answer" and s:
+            # 14.12: evet/hayır sorusuna cevap (baş hareketi ya da düğme). Soru açık değilse ya da süresi dolduysa reddedilir;
+            # öğrenci cevabını değiştirebilir (son cevap sayılır).
+            p = cls.get("poll")
+            if not p or b.get("id") != p["id"] or t > p["until"]:
+                return self.err("Açık soru yok", 409)
+            cevap, nasil = b.get("answer"), b.get("how")
+            if cevap not in ("evet", "hayir") or nasil not in ("bas", "tik"):
+                return self.err("Geçersiz cevap")
+            p["answers"][s["id"]] = {"answer": cevap, "how": nasil, "t": t}
+            kayit.olay_ekle(KAYIT, cls["code"], s["id"], t, "poll_answer", {"id": p["id"], "answer": cevap, "how": nasil})
+            push(cls, {"type": "poll", "poll": poll_ozet(cls, t)}, role="teacher")
         elif typ == "signal":
             # WebRTC sinyalleşmesi (offer/answer/ICE/ready). İçerik sunucuda yorumlanmaz.
             data = b.get("data")
@@ -2168,6 +2336,27 @@ class Handler(BaseHTTPRequestHandler):
             cls.setdefault("topic_log", []).append({"t": t, "topic": cls["topic"]})
             kayit.olay_ekle(KAYIT, cls["code"], None, t, "topic", {"topic": cls["topic"]})
             push(cls, {"type": "topic", "topic": cls["topic"]})
+        elif typ == "yardim_goruldu":
+            # Öğretmen yardım uyarısını gördü: kayda yazılır; öğrenciye GİZLİ ONAY gider (sıradan görünen bildirim, anlamı ders başında anlatılır)
+            y = next((y for y in cls.get("yardim", []) if y["id"] == b.get("id")), None)
+            if not y:
+                return self.err("Uyarı bulunamadı", 404)
+            if not y["goruldu"]:
+                y["goruldu"] = t
+                kayit.olay_ekle(KAYIT, cls["code"], y["sid"], t, "yardim_goruldu", {"id": y["id"]})
+                push(cls, {"type": "bildirim", "text": YARDIM_ONAY_METNI}, role="student", sid=y["sid"])
+            push(cls, {"type": "yardim", "yardim": yardim_acik(cls)}, role="teacher")
+        elif typ == "poll":
+            # 14.12: öğretmenin evet/hayır sorusu; POLL_SURE sn açık kalır
+            soru = str(b.get("text") or "").strip()[:200] or "Takip ediyor musunuz?"
+            cls["poll"] = {"id": f"p{int(t * 1000)}", "t": t, "until": t + POLL_SURE, "text": soru, "answers": {}}
+            kayit.olay_ekle(KAYIT, cls["code"], None, t, "poll", {"id": cls["poll"]["id"], "text": soru, "sure": POLL_SURE})
+            push(cls, {"type": "poll", "poll": {"id": cls["poll"]["id"], "text": soru, "sure": POLL_SURE}}, role="student")
+            push(cls, {"type": "poll", "poll": poll_ozet(cls, t)}, role="teacher")
+        elif typ == "dikkat_soru":
+            # 14.12 (kullanıcı kararı): "az önce aklınız dersteydi mi?" yoklamasını öğretmen başlatır (kendiliğinden çıkmaz)
+            kayit.olay_ekle(KAYIT, cls["code"], None, t, "dikkat_soru", {})
+            push(cls, {"type": "dikkat_soru"}, role="student")
         elif typ == "announce":
             cls["announce"] = {"t": t, "text": str(b.get("text") or "").strip()[:300]}
             push(cls, {"type": "announce", "announce": cls["announce"]}, role="student")

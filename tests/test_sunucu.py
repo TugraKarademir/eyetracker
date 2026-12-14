@@ -327,6 +327,41 @@ class SunucuOrnek(unittest.TestCase):
         self.assertEqual(len(d["scrSon"]), 2)
         self.assertEqual(max(d["heat"]), 100)
 
+    def test_ogrenci_ayrinti_olay_gecmisi_gizli_haric(self):
+        # 14.12: ayrıntı penceresi açılınca bu dersteki olaylar (en yeni önce) gelir; yardım / uygunsuz / "Gördüm" hiç gelmez
+        kod, key, sid = self.ogrenci()
+        e = lambda **k: post(self.base, "/api/event", {"code": kod, **k})
+        e(sid=sid, type="hand", up=True)
+        e(sid=sid, type="reaction", emoji="❓", how="el")
+        e(key=key, type="poll", text="Anlaşıldı mı?")
+        e(sid=sid, type="poll_answer", id=server.CLASSES[kod]["poll"]["id"], answer="evet", how="bas")
+        e(sid=sid, type="dikkat_cevap", cevap=None)
+        e(sid=sid, type="yardim")
+        e(key=key, type="yardim_goruldu", id=server.yardim_acik(server.CLASSES[kod])[0]["id"])
+        e(sid=sid, type="uygunsuz")
+        e(sid=sid, type="chat", text="merhaba")
+        url = f"{self.base}/api/student?code={kod}&key={urllib.parse.quote(key)}&id={sid}"
+        with urllib.request.urlopen(url) as f:
+            d = json.loads(f.read())
+        kinds = [o["kind"] for o in d["olaylar"]]
+        self.assertEqual(kinds, ["chat", "dikkat_cevap", "poll_answer", "reaction", "hand"])   # en yeni önce
+        self.assertEqual(d["olaylar"][2]["data"]["soru"], "Anlaşıldı mı?")
+        self.assertIsNone(d["olaylar"][1]["data"]["cevap"])   # cevapsız: uydurulmaz
+        self.assertNotIn("yardim", json.dumps(d["olaylar"])); self.assertNotIn("uygunsuz", json.dumps(d["olaylar"]))
+        with self.assertRaises(urllib.error.HTTPError) as h:   # öğretmen anahtarı olmadan okunmaz
+            urllib.request.urlopen(f"{self.base}/api/student?code={kod}&key=yanlis&id={sid}")
+        self.assertEqual(h.exception.code, 403)
+
+    def test_ogrenci_ayrinti_kalibrasyon_kayittan(self):
+        # Bellekte kalibrasyon özeti yoksa (sunucu yeniden başladı) kalıcı kayıttaki son rapor; o da yoksa None
+        kod, _, sid = self.ogrenci()
+        s = server.CLASSES[kod]["students"][sid]
+        self.assertIsNone(server.ogrenci_ayrinti(s, server.now(), kod)["kal"])
+        self.metrik(kod, sid, kal={"at": 5, "acc": 80.2, "hit3": 89})
+        s.pop("kal")
+        k = server.ogrenci_ayrinti(s, server.now(), kod)["kal"]
+        self.assertEqual((k["acc"], k["hit3"], k["model"]), (80, 89, None))
+
     HAM = {"n": 6, "yuzN": 5, "ms": 1980, "yaw": {"ort": 0.012, "min": -0.03, "max": 0.05},
            "pitch": {"ort": 0.4, "min": 0.38, "max": 0.42}, "ear": {"ort": 0.29, "min": 0.21},
            "mar": {"ort": 0.1, "max": 0.3}, "kirpma": 1,
@@ -448,6 +483,105 @@ class SunucuOrnek(unittest.TestCase):
             ("chat", sid), ("hand", sid), ("chat", None), ("lower_hand", sid),
             ("reaction", sid), ("topic", None), ("end", None)])
 
+    def test_evet_hayir_sorusu(self):   # 14.12: öğretmen sorar, öğrenci başıyla ya da düğmeyle cevaplar
+        kod, key, sid = self.ogrenci()
+        e = lambda **k: post(self.base, "/api/event", {"code": kod, **k})
+        self.assertEqual(e(sid=sid, type="poll_answer", id="x", answer="evet", how="bas")[0], 409)   # soru yok
+        self.assertEqual(e(sid=sid, type="poll", text="Takip?")[0], 403)                           # öğrenci soramaz
+        self.assertEqual(e(key=key, type="poll", text="Takip?")[0], 200)
+        pid = server.CLASSES[kod]["poll"]["id"]
+        self.assertEqual(e(sid=sid, type="poll_answer", id=pid, answer="belki", how="bas")[0], 400)
+        self.assertEqual(e(sid=sid, type="poll_answer", id="eski", answer="evet", how="bas")[0], 409)
+        self.assertEqual(e(sid=sid, type="poll_answer", id=pid, answer="hayir", how="tik")[0], 200)
+        self.assertEqual(e(sid=sid, type="poll_answer", id=pid, answer="evet", how="bas")[0], 200)   # son cevap sayılır
+        o = server.poll_ozet(server.CLASSES[kod], server.now())
+        self.assertEqual((o["text"], o["evet"], o["hayir"], o["evetBas"], o["cevapsiz"], o["acik"]), ("Takip?", 1, 0, 1, 0, True))
+        server.CLASSES[kod]["poll"]["until"] = server.now() - 1   # süre doldu
+        self.assertEqual(e(sid=sid, type="poll_answer", id=pid, answer="hayir", how="tik")[0], 409)
+        self.assertFalse(server.poll_ozet(server.CLASSES[kod], server.now())["acik"])
+        kinds = [r[0] for r in server.KAYIT.execute("SELECT kind FROM events ORDER BY rowid").fetchall()]
+        self.assertEqual(kinds.count("poll"), 1); self.assertEqual(kinds.count("poll_answer"), 2)
+
+    def test_tepki_nasil_ve_parmak_kaldirildi(self):   # 14.12: parmakla sayı kaldırıldı (kullanıcı kararı); tepkide "how" kalır
+        kod, key, sid = self.ogrenci()
+        e = lambda **k: post(self.base, "/api/event", {"code": kod, "sid": sid, **k})
+        self.assertEqual(e(type="parmak", n=3)[0], 403)   # artık tanınmayan öğrenci olayı
+        self.assertNotIn("parmak", server.snapshot(server.CLASSES[kod], server.now()))
+        self.assertEqual(e(type="reaction", emoji="❓", how="el")[0], 200)
+        r = server.KAYIT.execute("SELECT data FROM events WHERE kind='reaction'").fetchone()
+        self.assertEqual(json.loads(r[0])["how"], "el")
+
+    def test_yardim_isareti(self):   # 14.12: yalnız öğretmene; Gördüm → kayıt + öğrenciye gizli onay
+        kod, key, sid = self.ogrenci()
+        cls = server.CLASSES[kod]
+        giden = []
+        with unittest.mock.patch.object(server, "push", lambda c, m, role=None, sid=None: giden.append((m["type"], role, sid))):
+            self.assertEqual(post(self.base, "/api/event", {"code": kod, "sid": sid, "type": "yardim"})[0], 200)
+            post(self.base, "/api/event", {"code": kod, "sid": sid, "type": "yardim"})   # tekrar: aynı açık uyarı
+            self.assertEqual(len(server.yardim_acik(cls)), 1); self.assertEqual(server.yardim_acik(cls)[0]["n"], 2)
+            self.assertTrue(all(r == "teacher" for _, r, _ in giden))   # öğrencilere hiçbir şey gitmez
+            yid = server.yardim_acik(cls)[0]["id"]
+            self.assertEqual(post(self.base, "/api/event", {"code": kod, "sid": sid, "type": "yardim_goruldu", "id": yid})[0], 403)  # öğrenci kapatamaz
+            self.assertEqual(post(self.base, "/api/event", {"code": kod, "key": key, "type": "yardim_goruldu", "id": "yok"})[0], 404)
+            self.assertEqual(post(self.base, "/api/event", {"code": kod, "key": key, "type": "yardim_goruldu", "id": yid})[0], 200)
+        self.assertEqual(server.yardim_acik(cls), [])
+        self.assertIn(("bildirim", "student", sid), giden)
+        self.assertIn("yardim", server.snapshot(cls, server.now()))
+        kinds = [r[0] for r in server.KAYIT.execute("SELECT kind FROM events WHERE sid=? ORDER BY rowid", (sid,)).fetchall()]
+        self.assertEqual([k for k in kinds if k.startswith("yardim")], ["yardim", "yardim", "yardim_goruldu"])
+
+    def test_uygunsuz_hareket(self):   # 14.12: her seferinde kayda girer; 3'ten fazlaysa (4. ve sonrası) öğretmene gider
+        kod, _, sid = self.ogrenci()
+        giden = []
+        with unittest.mock.patch.object(server, "push", lambda c, m, role=None, sid=None: giden.append((m["type"], role, m.get("n")))):
+            for _ in range(server.UYGUNSUZ_ESIK):
+                self.assertEqual(post(self.base, "/api/event", {"code": kod, "sid": sid, "type": "uygunsuz"})[0], 200)
+            self.assertFalse([g for g in giden if g[0] == "uygunsuz"])
+            post(self.base, "/api/event", {"code": kod, "sid": sid, "type": "uygunsuz"})
+            self.assertIn(("uygunsuz", "teacher", 4), giden)
+            self.assertEqual(post(self.base, "/api/event", {"code": kod, "sid": "yok", "type": "uygunsuz"})[0], 403)
+        rows = server.KAYIT.execute("SELECT data FROM events WHERE sid=? AND kind='uygunsuz' ORDER BY rowid", (sid,)).fetchall()
+        self.assertEqual([json.loads(r[0])["n"] for r in rows], [1, 2, 3, 4])
+
+    def test_dikkat_yoklamasi_ogretmen_baslatir(self):   # 14.12: kendiliğinden değil, öğretmen gönderir
+        kod, key, sid = self.ogrenci()
+        giden = []
+        with unittest.mock.patch.object(server, "push", lambda c, m, role=None, sid=None: giden.append((m["type"], role))):
+            self.assertEqual(post(self.base, "/api/event", {"code": kod, "sid": sid, "type": "dikkat_soru"})[0], 403)
+            self.assertEqual(post(self.base, "/api/event", {"code": kod, "key": key, "type": "dikkat_soru"})[0], 200)
+        self.assertEqual(giden, [("dikkat_soru", "student")])
+
+    def test_dikkat_cevap_kayda_yazilir(self):   # 14.12: yönetimde öğrencinin olaylarında görünsün
+        kod, key, sid = self.ogrenci()
+        self.assertEqual(post(self.base, "/api/event", {"code": kod, "sid": sid, "type": "dikkat_cevap", "cevap": "evet", "ms": 1830})[0], 200)
+        self.assertEqual(post(self.base, "/api/event", {"code": kod, "sid": sid, "type": "dikkat_cevap", "cevap": None})[0], 200)
+        self.assertEqual(post(self.base, "/api/event", {"code": kod, "sid": sid, "type": "dikkat_cevap", "cevap": "belki"})[0], 400)
+        r = server.KAYIT.execute("SELECT data FROM events WHERE sid=? AND kind='dikkat_cevap' ORDER BY rowid", (sid,)).fetchall()
+        self.assertEqual([json.loads(x[0]) for x in r], [{"cevap": "evet", "ms": 1830}, {"cevap": None, "ms": None}])
+
+    def test_sinif_sayfa_isisi(self):   # 14.12: ana panelde materyal ısısının yanında genel (sayfa) ısısı
+        kod, key, sid = self.ogrenci()
+        cls = server.CLASSES[kod]
+        self.assertIsNone(server.snapshot(cls, server.now())["scrHeat"])   # bakış yoksa boş (uydurma yok)
+        g = {"cal": True, "region": "materyal", "share": {"materyal": 1}, "pts": [[0.5, 0.5]], "scr": [[-100, 0.25, 0.5], [-50, 1.3, 0.5]]}
+        post(self.base, "/api/metrics", {"code": kod, "sid": sid, "attention": 50, "face": True, "gaze": g})
+        sn = server.snapshot(cls, server.now())
+        self.assertEqual(sn["scrSize"], [server.SX, server.SY])
+        self.assertEqual(sum(1 for v in sn["scrHeat"] if v == 100), 1)   # sayfa dışı nokta ısıya girmez
+        self.assertEqual(sn["scrHeatTotal"], sn["scrHeat"]); self.assertIsNotNone(sn["heatTotal"])
+        cls["scr_live"] = [0.0] * len(cls["scr_live"])   # anlık söner, birikimli kalır
+        sn = server.snapshot(cls, server.now())
+        self.assertIsNone(sn["scrHeat"]); self.assertIsNotNone(sn["scrHeatTotal"])
+
+    def test_sinif_birikimli_ortalama(self):   # 14.12: dikkat/enerji/duygu ders boyunca (anlık olanların altında)
+        kod, key, sid = self.ogrenci()
+        cls = server.CLASSES[kod]
+        self.assertIsNone(server.snapshot(cls, server.now())["kum"])
+        post(self.base, "/api/metrics", {"code": kod, "sid": sid, "attention": 40, "energy": 80, "emotion": "notr", "face": True})
+        post(self.base, "/api/metrics", {"code": kod, "sid": sid, "attention": 60, "energy": None, "emotion": None, "face": False})
+        k = server.snapshot(cls, server.now())["kum"]
+        self.assertEqual((k["attention"], k["energy"], k["emotions"], k["n"]), (50, 80, {"notr": 100}, 2))
+
     def test_uyari_gercek_yazilir_demo_yazilmaz(self):
         kod, _, _ = self.ogrenci()
         cls = server.CLASSES[kod]
@@ -536,6 +670,21 @@ class SunucuYonetim(unittest.TestCase):
         st, b, _ = self.get("/api/admin/dersler")
         self.assertEqual(st, 200)
         self.assertEqual([d["code"] for d in json.loads(b)], [r["code"]])
+
+    def test_admin_veri_seti_ve_odak(self):   # 14.12: veri_seti izin listesinde yoktu (404); ODAK eğitimleri yeni uç
+        td = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, td, True)
+        with unittest.mock.patch.object(server, "TEST_DIR", td):
+            self.assertEqual(self.get("/api/admin/veri_seti")[0], 200)
+        su, ge = os.path.join(td, "surumler.json"), os.path.join(td, "gecmis.json")
+        with unittest.mock.patch.object(server, "ODAK_SURUMLER", su), unittest.mock.patch.object(server, "ODAK_GECMIS", ge):
+            st, b, _ = self.get("/api/admin/odak")
+            self.assertEqual((st, json.loads(b)), (200, {"son": None, "surumler": []}))   # dosya yoksa boş, uydurma yok
+            json.dump({"son": 2, "surumler": [{"surum": 2, "k": 5, "olcum_medyan_px": 206.1}]}, open(su, "w", encoding="utf-8"))
+            json.dump([{"surum": 2, "olcum": {"titreme_px": 29.7}}], open(ge, "w", encoding="utf-8"))
+            d = json.loads(self.get("/api/admin/odak")[1])
+            self.assertEqual((d["son"], d["surumler"][0]["olcum"]["titreme_px"], d["surumler"][0]["k"]), (2, 29.7, 5))
+            self.assertIn("dosya_var", d["surumler"][0])
+            self.assertEqual(self.get("/api/admin/odak", None)[0], 403)
 
     def test_admin_404_ve_400(self):
         self.assertEqual(self.get("/api/admin/ders?code=ZZZZ")[0], 404)
@@ -985,6 +1134,32 @@ class KareKaydi(unittest.TestCase):
                   {"kareKimlik": "20261125_090000_a/b", "kareler": []}, {"kareKimlik": None, "kareler": []}):
             kod, _ = post(self.base, "/api/testlog-kare", g)
             self.assertEqual(kod, 400, g)
+        self.assertEqual(os.listdir(self.td), [])
+
+    def _gzip_post(self, ham):
+        r = urllib.request.Request(self.base + "/api/testlog-kare", gzip.compress(ham),
+                                   {"Content-Type": "application/json", "Content-Encoding": "gzip"})
+        try:
+            with urllib.request.urlopen(r) as f:
+                return f.status, json.loads(f.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_gzipli_govde_acilir(self):   # 14.12: tarayıcı CompressionStream ile sıkıştırıp gönderir
+        govde = {"kareKimlik": "20261214_090000_ab12", "kareler": [{"a": "bakarak", "t": i} for i in range(50)]}
+        ham = json.dumps(govde).encode()
+        kod, r = self._gzip_post(ham)
+        self.assertEqual((kod, r["kare"], r["bayt"]), (200, 50, len(ham)))
+        self.assertLess(r["ag_bayt"], len(ham))
+        with gzip.open(os.path.join(self.td, r["dosya"]), "rt", encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["kareler"], govde["kareler"])
+
+    def test_gzip_acilinca_sinir_asilirsa_reddedilir(self):   # sıkıştırma bombası: açılmış boy da sınıra tabi
+        ham = json.dumps({"kareKimlik": "20261214_090000_ab12", "kareler": ["y" * 5000]}).encode()
+        with unittest.mock.patch.object(server, "KARE_MAX_BYTES", 1000):
+            kod, _ = self._gzip_post(ham)
+            kod2, _ = self._gzip_post(b"bozuk")
+        self.assertEqual((kod, kod2), (413, 400))
         self.assertEqual(os.listdir(self.td), [])
 
     def test_fazla_boyut_reddedilir(self):
@@ -1490,6 +1665,9 @@ class EkranlarSaf(unittest.TestCase):
     def test_genel_ad_tanitmaz(self):
         self.assertIsNone(server.ekranlar.ad_anahtar("Generic PnP Monitor"))
         self.assertEqual(server.ekranlar.ad_anahtar("lg e-2240"), "LGE2240")
+        # 14.12: dizüstünün kendi ekranı model adı değil (Mac'te gelen ad)
+        for ad in ("Yerleşik Retina Ekran", "Built-in Retina Display", "Color LCD"):
+            self.assertIsNone(server.ekranlar.ad_anahtar(ad), ad)
 
     def test_yonetici_degeri_betikle_ezilmez(self):
         E = server.ekranlar.Ekranlar(os.path.join(tempfile.mkdtemp(), "e.json"))

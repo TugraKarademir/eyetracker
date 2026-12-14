@@ -138,6 +138,7 @@ body.gomulu #adimCubuk { font-size: 14px; line-height: 22px; padding: 2px 14px; 
 <script src="/kare_kayit.js"></script>
 <script src="/olay_gunlugu.js"></script>
 <script src="/yedek.js"></script>
+<script src="/bekleyen.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
 <script src="/hsemotion.js"></script>
 <script>
@@ -573,6 +574,10 @@ function cihaz2() {   // tarayıcının verdiği kadarı, vermediği null (uydur
   return { cekirdek: navigator.hardwareConcurrency ?? null, bellekGB: navigator.deviceMemory ?? null, gpu, ua: navigator.userAgent,
            uaVeri: u ? { brands: (u.brands || []).map((b) => ({ brand: b.brand, version: b.version })), platform: u.platform ?? null, mobile: u.mobile ?? null } : null };
 }
+// 14.12: kalıcı gönderim (static/bekleyen.js): gövde önce tarayıcı deposuna yazılır, sunucu kabul edince silinir; tarayıcı
+// gönderim bitmeden kapanırsa sayfa yeniden açılınca gönderilir. Betik yoksa (eski önbellek) düz fetch.
+const kaliciGonder = (id, url, govde, basliklar, signal) => window.Bekleyen?.gonder
+  ? Bekleyen.gonder({ id, url, govde, basliklar, signal }) : fetch(url, { method: "POST", headers: basliklar, signal, body: govde });
 const derseDon = () => window.parent.postMessage({ tip: "bakis-testi-kapat" }, location.origin);
 function gomuluCikisGoster(neden) {
   const b = document.getElementById("gomuluKapat");
@@ -1112,7 +1117,10 @@ const DOGRULAMA_NOKTA = [[0.3, 0.3], [0.7, 0.3], [0.5, 0.55], [0.3, 0.8], [0.7, 
 // Kontrol noktaları: bakarak ızgarasından ve düzeltme noktalarından uzak (ADIM_OGRET: ölçüldükten sonra öğretilir; ?adim=0 ile öğretilmez). ?kontrol=0 ile atlanır.
 // kapatıldı (kullanıcı kararı 24.11.2026): adres parametresi artık yok sayılır, sabit varsayılan.
 const KONTROL = true;
-const KONTROL_NOKTA = [[0.5, 0.15], [0.12, 0.4], [0.88, 0.4], [0.5, 0.85], [0.88, 0.85]];
+// 14.12 (kullanıcı kararı): kontrol 3×3'ün her bölgesini ölçer. İlk 5 nokta eskisiyle aynı (eski kayıtlarla karşılaştırma için);
+// eksik 4 bölge (sol üst, sağ üst, orta, sol alt) en sona eklendi. Sol alt ve alt kısımlar sorunlu bulunduğu için ölçülmesi şart.
+const KONTROL_NOKTA = [[0.5, 0.15], [0.12, 0.4], [0.88, 0.4], [0.5, 0.85], [0.88, 0.85], [0.12, 0.15], [0.88, 0.15], [0.42, 0.55], [0.12, 0.85]];
+const KONTROL_ESKI_N = 5;
 const kontrolNoktalari = () => KONTROL_NOKTA.map(([a, b]) => ({ x: Math.round(a * innerWidth), y: Math.round(b * innerHeight) }));
 const dogrulamaNoktalari = () => DOGRULAMA_NOKTA.map(([a, b]) => ({ x: Math.round(a * innerWidth), y: Math.round(b * innerHeight) }));
 // ---- Bakarak kalibrasyon (tıklamasız). Öğrenci sayfasında tıklama istenmiyor; noktalar kendiliğinden ilerler, her noktada
@@ -1147,13 +1155,13 @@ const ADIM_AD = {
   ayar: ["Kamera ayarı", "kamerayı ve yüzünüzün konumunu ayarlayacaksınız."],
   profil: ["Yüz profili", "üç kısa adımda yüzünüz tanınacak (~10 sn)."],
   depo: ["Depo kalibrasyonu", "eski (depo) kalibrasyonu: noktalara bakacaksınız."],
-  depoKontrol: ["Depo kontrolü", "5 noktaya bakıp birer kez tıklayacaksınız (yalnız ölçüm)."],
+  depoKontrol: ["Depo kontrolü", `${KONTROL_NOKTA.length} noktaya bakıp birer kez tıklayacaksınız (yalnız ölçüm).`],
   bakarak: [() => `Bakarak ${bakisNoktaSayisi()} nokta`, () => `${bakisNoktaSayisi()} sarı noktaya sırayla yalnız bakacaksınız, tıklama yok.`],
   bas: ["Baş turu", "gözünüz noktadayken başınızı yavaşça çevireceksiniz."],
   duzeltme: ["Düzeltme (5 tıklama)", "5 noktaya bakıp birer kez tıklayacaksınız."],
   tiklama: ["Tıklama turları", "sarı noktalara bakıp üstlerine tıklayacaksınız."],
   gazelab: ["GazeLab doğrulaması", "sarı nokta 5 yerde çıkacak, yalnız bakacaksınız."],
-  kontrol: ["Kontrol (5 nokta)", "5 yeni noktaya bakıp birer kez tıklayacaksınız (yalnız ölçüm)."],
+  kontrol: [`Kontrol (${KONTROL_NOKTA.length} nokta, her bölge)`, `${KONTROL_NOKTA.length} yeni noktaya (ekranın her bölgesi) bakıp birer kez tıklayacaksınız (yalnız ölçüm).`],
   isi: ["Isı testi", () => `${ISI.gorseller.length} görsel tam ekranda gösterilecek; doğal şekilde bakacaksınız, tıklama yok.`],
   sonuc: ["Sonuç", "hata ve noktalar ekranda gösterilecek."],
 };
@@ -1449,11 +1457,11 @@ async function guideStart() {
   $("#panel").style.display = "none";
   if (DEPO && (await depoKalibrasyon())) {
     adimBasla("depoKontrol");
-    await hazirKarti("✅ Kontrol (5 nokta)", "Depo kalibrasyonu bitti. Şimdi 5 sarı noktaya <b>bakın ve bir kez tıklayın</b> (yalnız ölçüm).<br>Ardından bizim kalibrasyon gelecek.", "Başla");
-    guide = { round: "KD", dogrula: "kontrolDepo", targets: kontrolNoktalari(), total: 5, startN: clicks.length, ozet: "", meds: [] };
+    await hazirKarti(`✅ Kontrol (${KONTROL_NOKTA.length} nokta)`, `Depo kalibrasyonu bitti. Şimdi ${KONTROL_NOKTA.length} sarı noktaya <b>bakın ve bir kez tıklayın</b> (yalnız ölçüm).<br>Ardından bizim kalibrasyon gelecek.`, "Başla");
+    guide = { round: "KD", dogrula: "kontrolDepo", targets: kontrolNoktalari(), total: KONTROL_NOKTA.length, startN: clicks.length, ozet: "", meds: [] };
     $("#guide").style.display = "block";
     glFazBasla("depo_kontrol");
-    tlog("DEPO KONTROL başladı: 5 nokta (depo kalibrasyonunun hemen ardından; kimse öğrenmez)"); guideShow(); return;
+    tlog(`DEPO KONTROL başladı: ${KONTROL_NOKTA.length} nokta (depo kalibrasyonunun hemen ardından; kimse öğrenmez)`); guideShow(); return;
   }
   await bizimAkis();
 }
@@ -1594,66 +1602,54 @@ async function guideFinish(neden) {
   }
   // Önce ısı verisi: ana kayıttaki ısı testi özeti (ayriGonderildi, isiTestiDosya) gönderimin gerçek sonucunu göstersin. Biri başarısız olsa da diğeri gider.
   if (kayit && bakarakTamam) await hareketliHedef();   // 09.12: hareketli nokta (izleme); beyaz ekran bölümü kaldırıldı (ders de koyu tonda)
-  const isiDosya = await isiTestiGonder(null);
-  await kareGonder();   // kare başına öznitelikler (ortak eğitim): ana kayıttan önce, ana kayıttaki "kare" özeti sonucu göstersin
+  // 14.12 (kullanıcı kararı): gönderim ARKA PLANDA. Model zaten kaydedildi (gaze.save); sonuç ekranı ve "Derse dön" hemen gelir,
+  // ısı/kare/ana kayıt gönderimi sürer (Mac'te 148 MB kare gönderimi 73 sn bekletiyordu). Sıra aynı: kare ana kayıttan önce.
   // glAcc, gösterilen modelle (aktarılan yöntem) aynı modelin GazeLab doğruluğu olmalı (08.12: kartta karmaH yanında ana modelin 133 px'i çıkıyordu)
   const glKod = kayit ? SON_AKTARIM?.kod ?? "biz" : "biz";
-  KAYIT_SONUC = { durum: "bitti", glAcc: GLK.dog?.yontem?.[glKod]?.acc ?? null, model: kayit ? SON_AKTARIM?.ad ?? YONTEM.biz : null };
-  taniOzetYaz();
-  const dosya = await testKaydiGonder(KAYIT_SURE.son);   // en çok KAYIT_SURE.son bekler; başarısızsa sonuç ekranı yine çizilir
-  if (dosya) ISI.anaDosya = dosya;   // "tekrar gönder" ve "Bölgeleri kaydet" ana kaydın adını taşısın
-  if (isiDosya && dosya) await isiTestiGonder(dosya);   // aynı kimlikle bir kez daha: ısı dosyasının "ana" alanı dolsun (dosya üzerine yazılır)
+  const gonderim = GONDERIM = (async () => {
+    const isiDosya = await isiTestiGonder(null);
+    await kareGonder();   // kare başına öznitelikler (ortak eğitim): ana kayıttan önce, ana kayıttaki "kare" özeti sonucu göstersin
+    KAYIT_SONUC = { durum: "bitti", glAcc: GLK.dog?.yontem?.[glKod]?.acc ?? null, model: kayit ? SON_AKTARIM?.ad ?? YONTEM.biz : null };
+    taniOzetYaz();
+    const dosya = await testKaydiGonder(KAYIT_SURE.son);   // en çok KAYIT_SURE.son bekler
+    if (dosya) ISI.anaDosya = dosya;   // "tekrar gönder" ve "Bölgeleri kaydet" ana kaydın adını taşısın
+    if (isiDosya && dosya) await isiTestiGonder(dosya);   // aynı kimlikle bir kez daha: ısı dosyasının "ana" alanı dolsun (dosya üzerine yazılır)
+    return { isiDosya, dosya };
+  })().catch((e) => { try { tlog(`arka plan gönderimi hata verdi: ${e?.message || e}`); } catch {} return { isiDosya: null, dosya: null }; })
+    .finally(() => { if (GONDERIM === gonderim) GONDERIM = null; if (GOMULU) window.parent.postMessage({ tip: "bakis-testi-gonderim-bitti" }, location.origin); });
   if (GOMULU) { document.querySelectorAll(".mark,.line").forEach((n) => n.remove()); gomuluBitis(kayit); return; }   // öğrenciye sonuç/sayı gösterilmez
   const glb = GLK.dog?.yontem?.biz;
   $("#resTxt").innerHTML = kayit ? `✓ Kalibrasyon tamam<br><span class="muted">Ders sayfasına aktarıldı: <b>${SON_AKTARIM?.ad ?? YONTEM.biz}</b> (${SON_AKTARIM?.gerekce ?? `bakış hatası ~${acc} px`})</span>${T.n ? `<br><span class="muted" style="font-size:13px">${yarisKisa(T)}</span>` : ""}`
                                  : `Kalibrasyon kaydedilmedi<br><span class="muted">Yeterli ölçüm yok, tekrar deneyin</span>`;
   document.querySelectorAll(".mark,.line").forEach((n) => n.remove());
   if (glb) $("#resTxt").innerHTML += `<br><span style="font-size:14px;color:${glb.good ? "#22c55e" : "#f59e0b"}">GazeLab: doğruluk ${Math.round(glb.acc)} px (${glb.accDeg.toFixed(1)}°) · kesinlik ${Math.round(glb.prec)} px${glb.good ? "" : ` — ${GL.VAL.MAX_ERR} px üstü, yeniden kalibrasyon önerilir`}</span>`;
-  if (dosya) $("#resTxt").innerHTML += `<br><span class="muted" style="font-size:12px">Kayıt bilgisayara gönderildi: ${dosya}</span>`;
-  if (isiDosya) ekranaIsiSatiri(isiDosya);
-  $("#startBtn").textContent = kayit ? "↻ Yeniden kalibre et" : "↻ Tekrar dene"; $("#startCard").style.display = "block";
+  $("#resTxt").innerHTML += `<br><span id="gonderimSatir" class="muted" style="font-size:12px">Kayıt bilgisayara gönderiliyor…</span>`;
+  // yeniden kalibrasyon gönderim bitene kadar kapalı: yeni oturum kare tamponunu sıfırlar, gönderilen veri karışmasın
+  $("#startBtn").textContent = kayit ? "↻ Yeniden kalibre et" : "↻ Tekrar dene"; $("#startBtn").disabled = true; $("#startCard").style.display = "block";
+  gonderim.then(({ isiDosya, dosya }) => {
+    const g = document.getElementById("gonderimSatir");
+    if (g) g.textContent = dosya ? `Kayıt bilgisayara gönderildi: ${dosya}` : "Kayıt gönderilemedi (ayrıntı günlükte)";
+    if (isiDosya) ekranaIsiSatiri(isiDosya);
+    $("#startBtn").disabled = false;
+  });
   glRaporGoster();
   $("#noktaBtn").style.display = ""; sonucGoster();   // ölçüm bitti: tahminler artık gösterilebilir
   $("#isiBtn").style.display = isiGorunumVar() ? "" : "none";   // yalnız ısı testi verisi varsa (atlanmadıysa)
 }
 // Gömülü bitiş ekranı: yalnız "tamam" ya da "tamamlanamadı" + Derse dön (ve gerekirse Tekrar dene); sayı, yöntem, rapor yok.
 // Ölçümler ve gönderim guideFinish'te aynen yapıldı; bu yalnız görünüm.
-// Gömülü yerel yedek: "Derse dön" (ya da güvenlik ✕) tıklamasının içinde EŞZAMANLI iki indirme — kullanıcı eylemi sayılır (Chrome'un
-// "birden çok dosya" sorusu çıkmaz) ve iki a.click() de çerçeve kapanmadan çalışır. JSON = /api/testlog'a giden son gövdenin aynısı;
-// CSV = yöntem, aşama, oturum tabloları + cihaz. Aynı gövde iki kez indirilmez (yeniden denemeden sonra yenisi iner).
-let YEDEK_INDIRILEN = null;
-function gomuluYedekIndir() {
-  if (!GOMULU || !window.DNYedek || !SON_GOVDE || SON_GOVDE === YEDEK_INDIRILEN) return false;
-  YEDEK_INDIRILEN = SON_GOVDE;
-  const t = new Date(), kok = (ek) => DNYedek.dosyaAdi(BAGLAM?.ders, BAGLAM?.ad, t, ek);
-  let n = 0;
-  try { DNYedek.indir(SON_GOVDE, kok("bakis.json"), "application/json"); n++; } catch (e) { console.warn("yedek JSON", e); }
-  try {
-    const tablo = (f) => { try { return f(); } catch { return []; } };
-    const cihaz = [...DNYedek.duzSatirlar(CIHAZ_TAM, "cihazTam"), ...DNYedek.duzSatirlar(SON_CIHAZ_OZET, "cihazOzet")];
-    DNYedek.indir(DNYedek.csvMetni([{ baslik: "Yöntemler", rows: tablo(glYontemTablosu) }, { baslik: "Aşamalar", rows: tablo(glFazTablosu) },
-      { baslik: "Oturum", rows: tablo(glOturumTablosu) }, { baslik: "Cihaz", rows: cihaz }]), kok("bakis_ozet.csv"), "text/csv;charset=utf-8"); n++;
-  } catch (e) { console.warn("yedek CSV", e); }
-  try { if (KARE.kareler.length) { DNYedek.indir(JSON.stringify({ ...BAGLAM, kareKimlik: KAYIT_KIMLIK, baslik: kareBaslik(), kareler: KARE.kareler, olaylar: kareOlaylar() }), kok("bakis_kare.json"), "application/json"); n++; } }
-  catch (e) { console.warn("yedek kare", e); }
-  return n > 0;
-}
-// Çerçeveden çıkış: önce yedek (eşzamanlı), sonra kısa bir an "indiriliyor" yazısı, sonra derse dönüş (çerçeve ancak o zaman kapanır)
-let gomuluCikiyor = false;
+// 14.12 (kullanıcı kararı): gömülü yerel yedek indirmesi kaldırıldı (veri sunucuya geliyor). "Derse dön" gönderim sürerken de çalışır:
+// çerçeve gizlenir, kamera ve işleme durur, gönderim bitince ders sayfası çerçeveyi kaldırır.
+let GONDERIM = null;
 function gomuluCik() {
-  if (gomuluCikiyor) return;
-  gomuluCikiyor = true; setTimeout(() => { gomuluCikiyor = false; }, 3000);   // çerçeve kapanmazsa düğme yeniden çalışsın
-  if (gomuluYedekIndir()) {
-    const y = document.getElementById("yedekSatir");
-    if (y) y.style.display = "";
-    setTimeout(derseDon, 400);
-  } else derseDon();
+  if (GONDERIM) { try { tlog("Derse dönüldü; kayıt gönderimi arka planda sürüyor"); } catch {} gaze?.pause(true); stream?.getTracks().forEach((t) => t.stop()); }
+  window.parent.postMessage({ tip: "bakis-testi-kapat", gonderiyor: !!GONDERIM }, location.origin);
 }
 function gomuluBitis(tamam, ipucu = "") {
   $("#resTxt").innerHTML = tamam ? `<div style="font-size:22px;font-weight:600">✓ Kalibrasyon tamam — derse dönebilirsiniz</div>`
     : `<div style="font-size:22px;font-weight:600">Kalibrasyon tamamlanamadı</div>${ipucu ? `<div class="muted" style="margin-top:6px">${ipucu}</div>` : ""}`;
   $("#resTxt").insertAdjacentHTML("beforeend", `<div style="margin-top:14px"><button id="derseDonBtn" style="font-size:17px;padding:10px 22px">✓ Derse dön</button></div>`
-    + `<div id="yedekSatir" class="muted" style="font-size:12px;margin-top:10px;display:none">Yedek dosya indiriliyor.</div>`);
+    );
   $("#startBtn").textContent = "↻ Tekrar dene"; $("#startBtn").style.display = tamam ? "none" : "";
   $("#noktaBtn").style.display = "none"; $("#isiBtn").style.display = "none";
   $("#startCard").style.display = "block";
@@ -1819,7 +1815,7 @@ async function testKaydiGonderNow(sureMs) {
     const govde = JSON.stringify({ kimlik: KAYIT_KIMLIK, ...BAGLAM, ...KAYIT_SONUC, cihaz, ua: navigator.userAgent, cihaz2: cihaz2(), cihazTam: CIHAZ_TAM, yazilim: YAZILIM, katilimci: { gozluk: GOZLUK, ekranBoyu: EKRAN_BOYU, kameraYeri: KAMERA_YERI }, ekran: `${screen.width}x${screen.height}`, pencere: `${innerWidth}x${innerHeight}`, log: testLog, tiklamaOz: tiklamaOz, izleme: IZLEME_SONUC, kare: kareOzet(), gazelab: glPaket() });
     SON_GOVDE = govde;
     const t0 = performance.now();
-    const r = await fetch("/api/testlog", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ac.signal, body: govde });
+    const r = await kaliciGonder(`testlog_${KAYIT_KIMLIK}`, "/api/testlog", govde, { "Content-Type": "application/json" }, ac.signal);
     window.OlayGunlugu?.istek("/api/testlog", performance.now() - t0, r.ok, govde.length);
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.status);
@@ -1839,8 +1835,9 @@ async function isiTestiGonder(anaDosya) {
   ISI.anaDosya = anaDosya || ISI.anaDosya || null;
   const sureMs = KAYIT_SURE.son, ac = new AbortController(), zaman = setTimeout(() => ac.abort(), sureMs);   // yanıtsız bağlantı sonucu bekletmesin
   try {
-    const r = await fetch("/api/testlog-isi", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ac.signal,
-      body: JSON.stringify({ ...BAGLAM, isiKimlik: ISI.kimlik, ana: ISI.anaDosya, ozet: isiTestiOzet(true), veri: v, recordings: glKayitlar().filter((x) => x.stimulus_id === "isi_testi") }) });
+    const r = await kaliciGonder(`isi_${ISI.kimlik}`, "/api/testlog-isi",
+      JSON.stringify({ ...BAGLAM, isiKimlik: ISI.kimlik, ana: ISI.anaDosya, ozet: isiTestiOzet(true), veri: v, recordings: glKayitlar().filter((x) => x.stimulus_id === "isi_testi") }),
+      { "Content-Type": "application/json" }, ac.signal);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || r.status);
     tlog(`ısı testi verisi bilgisayara gönderildi: test_kayitlari/${j.dosya} (${j.bayt} bayt)`); kayitHataKaldir("Isı testi verisi"); ISI.gonderilen = j.dosya; return j.dosya;
@@ -1905,11 +1902,18 @@ async function kareGonder() {
     const sig = window.KareKayit?.reBSigdir ? KareKayit.reBSigdir(yap, 150_000_000, KARE.kareler) : { govde: yap(), atilan: 0 };
     if (sig.atilan) { KARE.reBAtilan = (KARE.reBAtilan || 0) + sig.atilan; tlog(`kare verisi sınıra yaklaştı: ${sig.atilan} karenin büyük göz kesiti atıldı`); }
     const govde = sig.atilan ? yap() : sig.govde;
-    const r = await fetch("/api/testlog-kare", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ac.signal, body: govde });
-    window.OlayGunlugu?.istek("/api/testlog-kare", performance.now() - t0, r.ok, govde.length);
+    // 14.12: gzip'li gönderim (JSON ~3 kat küçülür; Mac'te 148 MB düz gönderim 73 sn sürdü). CompressionStream yoksa düz gider.
+    const basliklar = { "Content-Type": "application/json" };
+    let govdeAg = govde;
+    if (typeof CompressionStream === "function") {
+      try { govdeAg = await new Response(new Blob([govde]).stream().pipeThrough(new CompressionStream("gzip"))).blob(); basliklar["Content-Encoding"] = "gzip"; }
+      catch { govdeAg = govde; }
+    }
+    const r = await kaliciGonder(`kare_${KAYIT_KIMLIK}`, "/api/testlog-kare", govdeAg, basliklar, ac.signal);
+    window.OlayGunlugu?.istek("/api/testlog-kare", performance.now() - t0, r.ok, govdeAg.size ?? govde.length);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || r.status);
-    tlog(`kare verisi bilgisayara gönderildi: test_kayitlari/${j.dosya} (${j.kare} kare, ${j.bayt} bayt)`); kayitHataKaldir("Kare verisi"); KARE.gonderilen = j.dosya; return j.dosya;
+    tlog(`kare verisi bilgisayara gönderildi: test_kayitlari/${j.dosya} (${j.kare} kare, ${j.bayt} bayt${j.ag_bayt && j.ag_bayt !== j.bayt ? `, sıkıştırılmış ${j.ag_bayt} bayt` : ""}, ${((performance.now() - t0) / 1000).toFixed(1)} sn)`); kayitHataKaldir("Kare verisi"); KARE.gonderilen = j.dosya; return j.dosya;
   } catch (e) {
     const neden = e.name === "AbortError" ? `${Math.round(sureMs / 1000)} sn içinde yanıt gelmedi` : e.message;
     tlog(`kare verisi gönderilemedi: ${neden}`); kayitHataGoster(neden, "Kare verisi"); return null;
@@ -1933,6 +1937,12 @@ async function guideDone(t) {
     const ty = yarisKisa(yarisTablosu(clicks.slice(guide.startN)));
     if (ty) guide.ozet += ` | ${ty}`;
     tlog(guide.ozet, { tur: guide.round, medyan: Math.round(med(e)), n: e.length });
+    // 14.12: kontrol 9 noktaya çıktı; ilk 5 nokta (eski noktalar) ayrıca yazılır ki 14.12 öncesi kayıtlarla karşılaştırılabilsin
+    if (guide.dogrula && guide.dogrula !== "bakarak" && e.length > KONTROL_ESKI_N) {
+      const e5 = e.slice(0, KONTROL_ESKI_N), ek = e.slice(KONTROL_ESKI_N);
+      tlog(`  kontrol eski 5 nokta: medyan ${Math.round(med(e5))} px · eklenen bölgeler (sol üst, sağ üst, orta, sol alt): ${ek.map((x) => Math.round(x)).join(" · ")} px`,
+        { eski5Medyan: Math.round(med(e5)), ekHatalar: ek.map((x) => Math.round(x)) });
+    }
     if (guide.round > 1) guide.meds.push(Math.round(med(e)));   // 1. turda model yok/az: karşılaştırmaya girmez
   }
   if (yuz) { yuz.kameraYuz = MOBIL ? null : kameraYuzden(); showYuz(); }
@@ -2470,6 +2480,9 @@ async function kameraAyari() {
   };
   // ---- 10.12: ekran boyu otomatik (laboratuvar betiği kaydı → IP; Chrome/Edge'de izinle monitör adı). Firefox'ta yalnız betik kaydı ----
   const otoDene = async (izinIste) => {
+    // 14.12: Chrome izin sorusunu göstermek için tam ekrandan çıkar; Mac'te pencere başka masaüstüne kayıp sayfa arka planda
+    // kalıyordu ("sayfadan attı"). Tam ekrandaysak, sorudan sonra geri dönülür; tarayıcı izin vermezse büyük dönüş düğmesi çıkar.
+    const tamOnce = !!document.fullscreenElement;
     let izinDurumu = null;
     try { izinDurumu = (await navigator.permissions.query({ name: "window-management" })).state; } catch {}
     const s = await EkranBoyu.otoBul({ sw: ekSw, sh: ekSh, dpr: devicePixelRatio, izinDurumu, izinIste,
@@ -2477,8 +2490,14 @@ async function kameraAyari() {
       ekranlar: typeof window.getScreenDetails === "function" ? () => window.getScreenDetails() : null });
     if (s.ekran) { otoSonuc = s.ekran; ekranGoster(); tlog(`EKRAN BOYU otomatik: ${s.ekran.inc} inç (${s.ekran.kaynak}${s.ekran.ad ? `, ${s.ekran.ad}` : ""})`); }
     else if (izinIste) {
-      K.querySelector("#ayarEkranSonuc").textContent = s.ad ? `"${s.ad}" tanınmadı; kartla ölçün ya da seçin` : "bulunamadı; kartla ölçün ya da seçin";
+      K.querySelector("#ayarEkranSonuc").textContent = s.ad && EkranBoyu.yerlesikAd(s.ad)
+        ? "dizüstünün kendi ekranı adıyla tanınmıyor; kartla ölçün ya da inç seçin"
+        : s.ad ? `"${s.ad}" tanınmadı; kartla ölçün ya da seçin` : "bulunamadı; kartla ölçün ya da seçin";
       tlog(`EKRAN BOYU otomatik bulunamadı${s.ad ? ` (monitör adı: ${s.ad})` : ""}`);
+    }
+    if (izinIste && tamOnce && !document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().then(() => tlog("izin sorusundan sonra tam ekrana dönüldü"))
+        .catch(() => { tamDon.style.display = "block"; tamDon.style.fontSize = "20px"; tamDon.style.top = "40%"; tlog("izin sorusundan sonra tam ekrana dönülemedi: dönüş düğmesi"); });
     }
     K.querySelector("#ekranOtoBtn").style.display = !otoSonuc && typeof window.getScreenDetails === "function" && !izinIste ? "" : "none";
   };
@@ -2737,7 +2756,7 @@ function glRaporGoster() {
   R.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:20px">📊 Bakış testi istatistikleri (GazeLab ölçüleriyle)</b><span style="flex:1"></span>
       <button data-c="yontem">CSV: yöntemler</button><button data-c="oturum">CSV: oturum</button><button data-c="asama">CSV: aşamalar</button><button data-c="kapat">✕ Kapat</button></div>
     <div style="opacity:.7;font-size:12px;margin-top:4px">GL = GazeLab doğrulaması (5 nokta, tıklamasız; doğruluk = nokta ortalamalarının hedefe uzaklığının ortalaması, kesinlik = RMS titreşim,
-      düzeltmeli = aynı noktalardan doğrusal kayma düzeltmesi, iyimser). Kontrol = 5 yeni nokta, tıklamalı, ${ADIM_OGRET ? "adım adım: GazeLab ve kontrol noktaları da öğretilmeden önce ölçüldü, sonra öğretildi (kontrol önceki bütün adımlardan öğrenmiş modeli ölçer; bağımsız sınav için ?adim=0)" : "hiçbir model öğrenmedi"}. ° = gazelab tahmini (1 px ≈ 0,0213°).
+      düzeltmeli = aynı noktalardan doğrusal kayma düzeltmesi, iyimser). Kontrol = ${KONTROL_NOKTA.length} yeni nokta (3×3'ün her bölgesi; ilk 5'i 14.12 öncesiyle aynı), tıklamalı, ${ADIM_OGRET ? "adım adım: GazeLab ve kontrol noktaları da öğretilmeden önce ölçüldü, sonra öğretildi (kontrol önceki bütün adımlardan öğrenmiş modeli ölçer; bağımsız sınav için ?adim=0)" : "hiçbir model öğrenmedi"}. ° = gazelab tahmini (1 px ≈ 0,0213°).
       Örnekleme Hz / fiksasyon: tüm aşama kayıtlarından (I-VT 30°/s).</div>
     ${tabloHtml(Y, "Yöntemler")}${tabloHtml(A, "Aşamalar")}${tabloHtml(O, "Oturum: süre, çözünürlük, kamera, fps")}`;
   R.querySelectorAll("button").forEach((b) => Object.assign(b.style, { font: "inherit", padding: "6px 12px", borderRadius: "8px", border: "1px solid #3a4756", background: "#1c2633", color: "inherit", cursor: "pointer" }));
@@ -3186,9 +3205,12 @@ Object.assign(tamDon.style, { position: "fixed", top: "24px", left: "50%", trans
   font: "15px system-ui", padding: "8px 16px", borderRadius: "10px", border: "1px solid #facc15", background: "#1c2633", color: "#facc15", cursor: "pointer" });
 document.body.append(tamDon);
 tamDon.onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
+// 14.12: önceki oturumdan kalan (tarayıcı kapanınca yarım kalmış) kayıt gönderimleri. Gömülüyken ders sayfası yapar (iki kez gitmesin).
+if (!GOMULU) window.Bekleyen?.otomatik?.((o) => tlog(`bekleyen kayıtlar: ${o.gonderilen} gönderildi${o.kalan ? `, ${o.kalan} hâlâ bekliyor` : ""}`));
 document.addEventListener("fullscreenchange", () => {
   const tam = !!document.fullscreenElement;
   tamDon.style.display = !tam && document.fullscreenEnabled ? "block" : "none";
+  if (tam) { tamDon.style.fontSize = "15px"; tamDon.style.top = "24px"; }   // izin sonrası büyütülen düğme eski hâline
   tlog(tam ? `tam ekrana geçildi (${innerWidth}x${innerHeight})` : "tam ekrandan çıkıldı");
 });
 </script>

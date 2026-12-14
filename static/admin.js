@@ -817,7 +817,11 @@ async function viewMateryal([code, idS], live) {
 const OGR = { sekme: "kalite", mid: null, mod: "isi" };
 const SEKMELER = [["kalite", "Kalite"], ["grafik", "Veri grafiği"], ["isi", "Isı haritası"], ["kurulum", "Kurulum"], ["cihaz", "Cihaz ve kalibrasyon"], ["olaylar", "Olaylar"]];
 const OLAY_AD = { hand: "El", lower_hand: "El indirildi (öğretmen)", chat: "Sohbet", reaction: "Tepki", alert: "Uyarı",
-                  topic: "Konu", material: "Materyal", end: "Ders bitti" };
+                  topic: "Konu", material: "Materyal", end: "Ders bitti",
+                  // 14.12: etkileşim olayları
+                  parmak: "Parmakla sayı", poll_answer: "Evet/hayır cevabı", poll: "Evet/hayır sorusu", yardim: "Yardım işareti",
+                  yardim_goruldu: "Yardım işareti: öğretmen gördü", uygunsuz: "Uygunsuz el hareketi", dikkat_soru: "Dikkat yoklaması",
+                  dikkat_cevap: "Dikkat yoklaması cevabı" };
 const satir = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
 
 async function viewOgrenci([code, sid], live) {
@@ -1269,12 +1273,22 @@ function sekmeCihaz(el, G) {
   el.querySelectorAll("table.kb").forEach((t, i) => tabloDuzen(t, "ogr_kb" + i));
 }
 
+const TEPKI_ANLAM = { "👍": "Anladım", "❓": "Anlamadım", "🐢": "Biraz yavaş", "💡": "Fikrim var", "🎉": "Harika" };   // teacher.js TEPKI_AD ile aynı
 function sekmeOlaylar(el, G) {
   const ay = (e) => {
     const d = e.data;
     if (e.kind === "hand") return d?.up ? "kaldırdı" : "indirdi";
     if (e.kind === "chat") return esc(d?.text ?? "");
-    if (e.kind === "reaction") return esc(d?.emoji ?? "");
+    const nasil = { el: "el işaretiyle", tik: "tıklayarak", bas: "baş hareketiyle" };
+    const gec = d?.gecikme ? ` · ${d.gecikme} sn gecikmeli gönderildi` : "";
+    if (e.kind === "reaction") return esc(`${d?.emoji ?? ""} ${TEPKI_ANLAM[d?.emoji] ?? ""}${d?.how ? " · " + (nasil[d.how] ?? d.how) : ""}`) + gec;
+    if (e.kind === "parmak") return `${esc(String(d?.n ?? ""))} parmak${gec}`;
+    if (e.kind === "poll_answer") return esc(`${d?.answer === "evet" ? "Evet" : d?.answer === "hayir" ? "Hayır" : d?.answer ?? ""}${d?.how ? " · " + (nasil[d.how] ?? d.how) : ""}`);
+    if (e.kind === "yardim") return "Kamerada yardım işareti algılandı (otomatik algılama, yanlış olabilir)";
+    if (e.kind === "yardim_goruldu") return "Öğretmen “Gördüm” dedi; öğrenciye gizli onay gitti";
+    if (e.kind === "uygunsuz") return "Orta parmak algılandı; öğrenciye uyarı gösterildi (otomatik algılama, yanlış olabilir)";
+    if (e.kind === "dikkat_cevap") return d?.cevap == null ? "Cevapsız (20 sn içinde cevap gelmedi)"
+      : esc(`${d.cevap === "evet" ? "Evet, dersteydi" : "Hayır, değildi"}${d.ms != null ? ` · ${(d.ms / 1000).toFixed(1)} sn'de` : ""}`);
     return d == null ? "" : `<code>${esc(JSON.stringify(d))}</code>`;
   };
   const ev = G.o.olaylar;
@@ -1472,8 +1486,26 @@ const KAL = { ogretmen: "", acik: null };
 const medyan = (a) => { a = a.filter((x) => x != null).sort((x, y) => x - y); return a.length ? (a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2) : null; };
 // ---- Derin öğrenme (09.12, kullanıcı isteği): toplanan verinin derin öğrenme için dökümü ve yol haritası.
 // Sayılar sunucudaki kayıtlardan (veri_seti.py); ilk açılışta büyük kare dosyaları taranır (1-2 dk), sonra önbellekten gelir.
+// 14.12: ODAK eğitimleri (odak_egit.py'nin yazdığı sürümler): hızlı gelir, kare taraması beklenmeden üstte gösterilir
+function odakKarti(D) {
+  const L = D?.surumler || [];
+  if (!L.length) return `<div class="card"><h3>ODAK eğitimleri</h3><div class="muted small">Henüz eğitilmiş ODAK sürümü yok (static/odak/surumler.json bulunamadı). Eğitim: <code>python odak_egit.py</code> (KOMUTLAR.md, bölüm 6).</div></div>`;
+  const px = (v) => (v == null ? YOK : `${Math.round(v)} px`);
+  const satirlar = [...L].reverse().map((v) => `<tr>
+      <td><b>ODAK-${v.surum}</b>${v.surum === D.son ? ' <span class="pill" style="background:var(--good);color:#fff">kullanılan</span>' : ""}${v.dosya_var ? "" : ' <span class="pill" style="background:var(--warn);color:#fff">model dosyası yok</span>'}</td>
+      <td>${esc(v.egitim_tarihi ?? "")}</td><td>${v.k ?? YOK} model</td><td>${v.tur ?? YOK} tur</td>
+      <td>${v.kare != null ? Number(v.kare).toLocaleString("tr-TR") : YOK} kare · ${v.kisi_kaydi ?? YOK} kişi kaydı</td>
+      <td><b>${px(v.olcum_medyan_px)}</b>${v.olcum?.titreme_px != null ? ` <span class="muted small">titreme ${px(v.olcum.titreme_px)}</span>` : ""}</td>
+      <td class="small muted">${esc(v.olcum_notu ?? v.olcum?.yontem ?? "")}<br>${esc(v.egitim_dosyasi ?? "")}</td></tr>`).join("");
+  return `<div class="card"><h3>ODAK eğitimleri</h3>
+    <div class="muted small" style="margin-bottom:8px">Kalibrasyonsuz bakış modeli (Otomatik, Doğrudan, Anlık Konumlama). Ölçüm: kişi dışarıda bırakılarak (model o kişiyi hiç görmeden), kişi başına medyan bakış hatası, sonra kişiler üzerinden medyan. Düşük daha iyi. Sürümler arası karşılaştırma için not sütununa bakın: farklı ölçümler birebir karşılaştırılamaz. Yeni eğitim: <code>python odak_egit.py --yeni-veri</code></div>
+    <div class="tbl"><table><thead><tr><th>Sürüm</th><th>Tarih</th><th>Topluluk</th><th>Eğitim</th><th>Veri</th><th>Bakış hatası</th><th>Not</th></tr></thead><tbody>${satirlar}</tbody></table></div></div>`;
+}
 async function viewDerin(_p, live) {
-  APP.innerHTML = '<div class="card muted">Kare dosyaları taranıyor… İlk açılış 1-2 dakika sürebilir; sonraki açılışlar önbellekten gelir.</div>';
+  const D = await aapi("odak").catch(() => null);
+  if (!live()) return;
+  const odakHtml = odakKarti(D);
+  APP.innerHTML = odakHtml + '<div class="card muted">Kare dosyaları taranıyor… İlk açılış 1-2 dakika sürebilir; sonraki açılışlar önbellekten gelir.</div>';
   const V = await aapi("veri_seti");
   if (!live()) return;
   const O = V.ozet, E = V.kisi_esik, kayit = O.kisi, kodlu = V.kisiler.filter((k) => k.kod).length;
@@ -1485,6 +1517,7 @@ async function viewDerin(_p, live) {
   APP.innerHTML = `
     <div class="head"><h1>Derin öğrenme</h1><div class="muted small">Bakış tahmini için toplanan etiketli veri, eksikleri ve başlangıç yolu.
       Bütün sayılar sunucudaki kayıtlardan sayılır (test_kayitlari/). Kamera görüntüsü yoktur; yüz noktaları, göz kesitleri ve baş duruşu sayısal olarak saklanır.</div></div>
+    ${odakHtml}
     <div class="card"><h3>Özet</h3><dl class="ozet ozet-gen">
       ${satir(ip("Öğrenci kaydı", "Kare kaydı olan bakış testlerinin ders + öğrenci kimliğine göre sayısı. KİŞİ SAYISI DEĞİLDİR: aynı kişi her derse yeniden katıldığında yeni kayıt açılır; katılımcı kodu girilmedikçe kayıtlar birleştirilemez."), `${sayi(kayit)} <span class="muted small">(katılımcı kodlu: ${sayi(kodlu)})</span>`)}
       ${satir(ip("Farklı ad", "Kayıtlardaki farklı öğrenci adları (büyük/küçük harf birleştirilir). 'Katılımcı 3', '1' gibi genel adlar kimseyi tanıtmadığı için ayrı sayılır. Aynı kişi farklı yazımla (ör. ad / ad soyad) birden çok sayılabilir; farklı kişiler aynı adla tek sayılabilir. Gerçek kişi sayısı kayıtlardan kesin çıkarılamaz."), `${sayi(O.farkli_ad)} <span class="muted small">+ genel adlı ${sayi(O.genel_ad)} kayıt (kaç kişi olduğu bilinmiyor)</span>`)}

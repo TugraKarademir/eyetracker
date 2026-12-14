@@ -104,7 +104,7 @@ $("#camBtn").onclick = async () => {
     analyzerHazir = true;
     if (!kalCerceve) analyzer.start();   // bakış testi açıksa kapanınca başlar (iki MediaPipe aynı anda çalışmasın)
     sendTimer = setInterval(() => { if (performance.now() - sonGonderim >= 1000) sendMetrics(); }, 2000);   // 09.12: olay gönderiminden hemen sonra ikinci (çift) örnek gitmesin
-    dikkatSoruKur();   // 10.12: ders içi kısa dikkat sorusu
+    // 14.12 (kullanıcı kararı): dikkat yoklaması artık kendiliğinden çıkmaz; öğretmen panelden gönderir (m.type "dikkat_soru")
   } catch (err) {
     console.error(err);
     $("#vbadge").textContent = "Model yüklenemedi (internet bağlantısını kontrol edin)";
@@ -164,12 +164,17 @@ async function sendMetrics() {
       const bf = window.BakisOlcum?.basFark(gaze?.report?.basRef, ham.pose3); if (bf) ham.basFark = bf;   // kalibrasyondaki baş pozuna göre fark
       // 09.12: karar girdileri de kayda girer (son karede yüz, baş alan dışına taşıyor mu) ve HSE gelmediyse nedeni
       ham.sonKareYuz = s.face ? 1 : 0; ham.basTasma = s.basTasma ? 1 : 0;
+      ham.bakisDurum = gaze?.durumKodu ? gaze.durumKodu() : "model_yok";   // 14.12: ısı haritası boşsa nedeni kayıtta görünsün
       if (!ht) ham.hseDurum = DikkatKarar.hseNeden({ acik: $("#hseChk").checked, gizli: document.hidden, occluded: hse.occluded, status: hse.status, probs: hse.probs }); }
     tiklamaHatalariGonder(ham?.pose3 || null);
     // 09.12 (yalan veri yok): yüz yokken enerji ve duygu ölçülmez; son değer/varsayılan "nötr" yerine boş gider
     const yuz = DikkatKarar.yuzVar(ham, s.face);
+    // 10.12: yüz yokken bakıp bakmadığı bilinemez (sunucu da boş kaydeder).
+    // 14.12: bu açıklama önceden satırın ortasındaydı ve sonraki alanları (gaze, ekran, kurulum, kal, sekme/odak) yoruma çevirip
+    // göndermiyordu: 11.12'den beri sunucuya bakış gelmiyor, ısı haritası ve kalibrasyon boş kalıyordu (tests/ogrenci_govde.test.mjs).
     const govde = { code: CODE, sid: SID, attention: s.attention, energy: yuz ? s.energy : null, emotion: yuz ? s.emotion : null,
-      face: yuz, lookingAway: yuz ? away : null,   // 10.12: yüz yokken bakıp bakmadığı bilinemez (sunucu da boş kaydeder) eyesClosed: s.eyesClosed, tabHidden: document.hidden, odakYok: !document.hasFocus(), gaze: g, ekran: ekranBilgi(), kurulum, ...kal,
+      face: yuz, lookingAway: yuz ? away : null,
+      eyesClosed: s.eyesClosed, tabHidden: document.hidden, odakYok: !document.hasFocus(), gaze: g, ekran: ekranBilgi(), kurulum, ...kal,
       hse: ht ? { top: ht.name, p: ht.p, valence: hse.valence, arousal: hse.arousal } : null, ...(ham ? { ham } : {}) };
     const t = Date.now();
     // Yerel yedek (bellekte): gönderilen gövdenin aynısı + gönderim zamanı + sunucu yanıtı (başarısız gönderim de kalır)
@@ -298,8 +303,50 @@ function connect() {
     else if (m.type === "announce") { setAnnounce(m.announce); toast("📢 " + m.announce.text, 6000); }
     else if (m.type === "chat") addChat(m.msg);
     else if (m.type === "hand_lowered") { setHand(false); toast("Öğretmen elinizi indirdi"); }
+    else if (m.type === "poll") soruAc(m.poll);
+    else if (m.type === "dikkat_soru") dikkatSoruSor();   // 14.12: öğretmen gönderdi
+    else if (m.type === "bildirim") toast(String(m.text || ""), 5000);   // gizli onay dahil sıradan bildirim (metin sunucudan)
     else if (m.type === "ended") finish();
   };
+}
+
+// ================================================================ evet/hayır sorusu (14.12, kullanıcı kararı)
+// Öğretmen sorar; öğrenci başını aşağı-yukarı (evet) ya da sağa-sola (hayır) sallar ya da düğmeye basar. Baş hareketi yalnız soru
+// açıkken izlenir (static/bas_hareketi.js); cevap gelince izleme durur, düğmeyle değiştirilebilir. Görüntü kaydı yok, yalnız cevap gider.
+let SORU = null;
+function soruKapat() { if (!SORU) return; clearInterval(SORU.iv); SORU.el.remove(); SORU = null; }
+function soruAc(p) {
+  if (!p?.id) return;
+  soruKapat();
+  const el = document.createElement("div");
+  Object.assign(el.style, { position: "fixed", top: "16px", left: "50%", transform: "translateX(-50%)", zIndex: "60", maxWidth: "min(520px, 92vw)",
+    background: "#1c2633", border: "1px solid #facc15", borderRadius: "12px", padding: "12px 16px", boxShadow: "0 8px 30px #0008", textAlign: "center" });
+  const basVar = !!(window.BasHareketi && gaze);
+  el.innerHTML = `<div style="font-weight:600;font-size:17px">❔ ${esc(p.text)}</div>`
+    + `<div class="small muted" style="margin:6px 0">${basVar ? "Başınızla cevaplayın: <b>evet</b> = aşağı-yukarı sallayın, <b>hayır</b> = sağa-sola sallayın. Ya da tıklayın." : "Cevabınızı seçin."}</div>`
+    + `<div class="row" style="justify-content:center;gap:8px"><button class="btn sm" data-c="evet">✔ Evet</button><button class="btn sm" data-c="hayir">✖ Hayır</button>`
+    + `<span class="small muted" id="soruSure"></span></div><div class="small" id="soruDurum" style="margin-top:6px"></div>`;
+  document.body.append(el);
+  const bitis = Date.now() + (p.sure || 20) * 1000, det = basVar ? BasHareketi.olustur() : null;
+  SORU = { id: p.id, el, cevap: null, sonEp: null, iv: null };
+  const cevapla = (c, how) => {
+    if (!SORU) return;
+    SORU.cevap = c; ev({ type: "poll_answer", id: p.id, answer: c, how });
+    el.querySelector("#soruDurum").textContent = `✓ ${c === "evet" ? "Evet" : "Hayır"} gönderildi${how === "bas" ? " (baş hareketi)" : ""}. Değiştirmek için düğmeye basabilirsiniz.`;
+    el.querySelectorAll("[data-c]").forEach((b) => (b.style.borderColor = b.dataset.c === c ? "#facc15" : ""));
+  };
+  el.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => cevapla(b.dataset.c, "tik")));
+  SORU.iv = setInterval(() => {
+    const kalan = Math.ceil((bitis - Date.now()) / 1000);
+    if (kalan <= 0) { soruKapat(); return; }
+    el.querySelector("#soruSure").textContent = `${kalan} sn`;
+    if (!det || SORU.cevap || paused || kalCerceve) return;
+    const L = gaze?.latest, q = L?.pose3;
+    if (!q || !L.ep || L.ep === SORU.sonEp || Date.now() - L.ep > 500) return;   // yalnız yeni ve taze kare
+    SORU.sonEp = L.ep;
+    const k = det.ekle(L.ep / 1000, q.yaw, q.pitch);
+    if (k) cevapla(k, "bas");
+  }, 50);
 }
 
 const setTopic = (t) => ($("#topic").textContent = t || "—");
@@ -311,13 +358,50 @@ function addChat(m) {
   const box = $("#msgs"); box.append(d); box.scrollTop = box.scrollHeight;
 }
 
-const ev = (body) => api("/api/event", { code: CODE, sid: SID, ...body }).catch((err) => toast(err.message));
+// 14.12: Wi-Fi kopunca tarayıcı İngilizce "Failed to fetch" / "Load failed" veriyordu; öğrenciye anlaşılır Türkçe söylenir
+const agHatasi = (e) => e instanceof TypeError || /failed to fetch|load failed|networkerror/i.test(String(e?.message || ""));
+// Bağlantı yokken gönderilemeyen olaylar (el, 👍/👎, evet/hayır, sohbet) kaybolmaz: kuyrukta bekler, bağlantı gelince
+// ve 5 sn'de bir sırayla yeniden gönderilir (gecikme: ilk deneme zamanı, sn). Bellekte; sayfa kapanırsa gider. En çok 100 olay.
+const EV_KUYRUK = [];
+let evKuyrukSuruyor = false;
+async function evKuyrukGonder() {
+  if (evKuyrukSuruyor || !EV_KUYRUK.length) return;
+  evKuyrukSuruyor = true;
+  try {
+    let gorunur = 0;
+    while (EV_KUYRUK.length) {
+      const k = EV_KUYRUK[0];
+      if (!k.sessiz) gorunur++;
+      try { await api("/api/event", { ...k.govde, gecikme: Math.round((Date.now() - k.t) / 1000) }); }
+      catch (err) { if (agHatasi(err)) return; }   // hâlâ bağlantı yok: sonra; başka hata (ör. soru kapandı): olay atlanır
+      EV_KUYRUK.shift();
+    }
+    if (gorunur) toast("📡 Bağlantı geldi: bekleyen işaretleriniz gönderildi.", 3000);
+  } finally { evKuyrukSuruyor = false; }
+}
+addEventListener("online", () => setTimeout(evKuyrukGonder, 1000));
+setInterval(evKuyrukGonder, 5000);
+const ev = (body) => api("/api/event", { code: CODE, sid: SID, ...body }).catch((err) => {
+  if (!agHatasi(err)) { toast(err.message); return; }
+  if (EV_KUYRUK.length < 100) EV_KUYRUK.push({ govde: { code: CODE, sid: SID, ...body }, t: Date.now() });
+  toast("📡 İnternet bağlantısı yok: bağlantı gelince gönderilecek.");
+});
+// Bağlantı göstergesi: çevrimdışıyken üstte sabit uyarı (ders verisi tarayıcıda bekler, bağlantı gelince gönderilir)
+(() => {
+  const b = document.createElement("div");
+  Object.assign(b.style, { position: "fixed", bottom: "12px", left: "50%", transform: "translateX(-50%)", zIndex: "70", display: "none",
+    background: "#7f1d1d", color: "#fff", padding: "6px 14px", borderRadius: "10px", font: "14px system-ui", boxShadow: "0 4px 16px #0008" });
+  b.textContent = "📡 İnternet bağlantısı koptu. Ders verisi bekletiliyor, bağlantı gelince gönderilecek.";
+  document.body.append(b);
+  const guncelle = () => { b.style.display = navigator.onLine === false ? "" : "none"; };
+  addEventListener("online", guncelle); addEventListener("offline", guncelle); guncelle();
+})();
 $("#handBtn").onclick = () => { setHand(!handUp); ev({ type: "hand", up: handUp }); };
 document.querySelectorAll("[data-r]").forEach((b) => (b.onclick = () => { ev({ type: "reaction", emoji: b.dataset.r }); floatEmoji(b.dataset.r); }));
 $("#chatForm").onsubmit = (e) => { e.preventDefault(); const v = $("#chatIn").value.trim(); if (v) { ev({ type: "chat", text: v }); $("#chatIn").value = ""; } };
 
 // Yerel yedek: bu öğrencinin gönderilen ders ölçümleri ({t, govde, sunucu}; bellekte, localStorage yok). Ders bitince bir kez
-// iki dosya iner: düzleştirilmiş CSV ve gövdelerin kayıpsız JSON'u; "Ders verimi indir" düğmesi ikisini yeniden indirir.
+// (14.12: indirme kaldırıldı; tampon yalnız bellekte durur.)
 const DERS_YEDEK = [];
 
 // ================================================================ ders sırasında kare kare veri ve olay günlüğü (kullanıcı kararı 25.11.2026)
@@ -452,23 +536,7 @@ setInterval(() => {
     const k = JSON.stringify(y); if (k !== sonYerlesim) { sonYerlesim = k; OlayGunlugu.ekle("yerlesim", y); }
   } catch {}
 }, 1000);
-let dersYedekIndi = false;
-function dersYedekIndir() {
-  if (!window.DNYedek) return false;
-  const tarih = new Date();
-  let ok = true;
-  try {
-    const olcumSatir = BO ? DERS_YEDEK.filter((k) => k.olcum).flatMap((k) => k.olcum.map((o) => ({ sunucu: k.sunucu ?? "bekliyor", ...BO.duzlestir(o) }))) : [];
-    DNYedek.indir(DNYedek.csvMetni([{ baslik: `Ders ölçümleri (${CODE || "-"})`, rows: DNYedek.dersCsvSatirlari(DERS_YEDEK) },
-      ...(olcumSatir.length ? [{ baslik: "Bakış kontrolleri ve tıklama hataları", rows: olcumSatir }] : [])]),
-      DNYedek.dosyaAdi(CODE, AD, tarih, "ders.csv"), "text/csv;charset=utf-8");
-  } catch (e) { console.warn("ders yedeği (csv)", e); ok = false; }
-  try {
-    DNYedek.indir(DNYedek.dersJson(DERS_YEDEK), DNYedek.dosyaAdi(CODE, AD, tarih, "ders.json"), "application/json;charset=utf-8");
-  } catch (e) { console.warn("ders yedeği (json)", e); ok = false; }
-  return ok;
-}
-$("#dersYedekBtn").onclick = () => dersYedekIndir();
+// 14.12 (kullanıcı kararı): ders verisi artık sunucuya geliyor; ders sonunda kendiliğinden indirme ve "Ders verimi indir" düğmesi kaldırıldı.
 let bitiyor = false;
 
 // ================================================================ ders içi kısa dikkat sorusu (10.12, kullanıcı kararı)
@@ -478,24 +546,30 @@ let bitiyor = false;
 // Ders işini bölmesin diye: sekme gizliyken, bakış testi açıkken, duraklatılmışken ve ders biterken sorulmaz. ?soru=0 kapatır.
 const DIKKAT_SORU = { acik: params.get("soru") !== "0", ARALIK: [4, 6], SURE: 20, sayac: null, kart: null };
 function dikkatSoruKur() {
+  return;   // 14.12: zamanlayıcı kapalı (öğretmen başlatır); kod kayıt biçimi aynı kalsın diye duruyor
   if (!DIKKAT_SORU.acik) return;
   clearTimeout(DIKKAT_SORU.sayac);
   const [a, b] = DIKKAT_SORU.ARALIK, dk = a + Math.random() * (b - a);
   DIKKAT_SORU.sayac = setTimeout(dikkatSoruSor, dk * 60000);
 }
 function dikkatSoruSor() {
+  if (!DIKKAT_SORU.acik) return;
   if (paused || kalCerceve || bitiyor || document.hidden || !analyzer?.running || DIKKAT_SORU.kart) { dikkatSoruKur(); return; }
   const s = analyzer.state, t0 = performance.now();
   const k = DIKKAT_SORU.kart = document.createElement("div");
   k.id = "dikkatSoru"; k.setAttribute("role", "dialog"); k.setAttribute("aria-label", "Kısa soru");
-  k.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:50;background:var(--card,#1b222c);color:inherit;border:1px solid #3a4656;border-radius:10px;padding:12px 14px;box-shadow:0 4px 18px #0006;max-width:280px;font-size:15px";
+  // 14.12 (kullanıcı isteği): sağ altta fark edilmiyordu; ekranın ortasında, daha büyük
+  k.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:60;background:var(--card,#1b222c);color:inherit;border:2px solid #f59e0b;border-radius:14px;padding:20px 24px;box-shadow:0 8px 40px #000a;max-width:420px;font-size:19px;text-align:center";
   k.innerHTML = `<div style="margin-bottom:8px">Kısa soru: <b>az önce aklınız dersteydi mi?</b></div>
-    <div style="display:flex;gap:8px"><button type="button" data-c="evet">Evet</button><button type="button" data-c="hayir">Hayır</button></div>`;
+    <div style="display:flex;gap:12px;justify-content:center"><button type="button" class="btn" data-c="evet">Evet</button><button type="button" class="btn" data-c="hayir">Hayır</button></div>`;
   const bitir = (cevap) => {
     if (DIKKAT_SORU.kart !== k) return;
     clearTimeout(zaman); k.remove(); DIKKAT_SORU.kart = null;
     window.OlayGunlugu?.ekle("dikkatSoru", { cevap, ms: cevap ? Math.round(performance.now() - t0) : null,
       dikkat: Number.isFinite(s.attention) ? s.attention : null, yuz: s.face ? 1 : 0 });
+    // 14.12: yönetimde öğrencinin olaylarında görünsün diye sunucuya da (sessiz; ağ yoksa kuyruğa)
+    if (SID) { const govde = { code: CODE, sid: SID, type: "dikkat_cevap", cevap, ms: cevap ? Math.round(performance.now() - t0) : null };
+      api("/api/event", govde).catch((err) => { if (agHatasi(err) && EV_KUYRUK.length < 100) EV_KUYRUK.push({ govde, t: Date.now(), sessiz: true }); }); }
     dikkatSoruKur();
   };
   k.querySelectorAll("button").forEach((b) => (b.onclick = () => bitir(b.dataset.c)));
@@ -509,7 +583,6 @@ async function finish() {
   // son kare/olay partisi: sürmekte olan tur bitsin, sonra kalan gönderilsin (başarısız turda en çok 2 yeniden deneme)
   try { if (DERS_KARE.suruyor) await DERS_KARE.suruyor; for (let i = 0; i < 3; i++) if (await dersVeriGonder()) break; }
   catch (e) { console.warn("ders verisi son gönderim", e); }
-  if (!dersYedekIndi && DERS_YEDEK.length) { dersYedekIndi = true; dersYedekIndir(); }
   gaze?.pause(true); gaze?.setShowDot(false);
   stream?.getTracks().forEach((t) => t.stop());
   show("endView");
@@ -762,9 +835,19 @@ function bakisTestiAc() {
   Object.assign(f.style, { position: "fixed", inset: "0", width: "100vw", height: "100vh", border: "0", zIndex: "9999", background: "#0f141b" });
   document.body.append(f);
 }
-function bakisTestiKapat() {
+// 14.12: test "gonderiyor" derse kayıt gönderimi arka planda sürüyor: çerçeve kaldırılmaz, gizlenir (ders hemen sürer);
+// gönderim bitince ("bakis-testi-gonderim-bitti") ya da en geç 10 dk sonra kaldırılır.
+let gonderenCerceve = null;
+function gonderenKaldir() { gonderenCerceve?.remove(); gonderenCerceve = null; }
+function bakisTestiKapat(gonderiyor = false) {
   if (!kalCerceve) return;
-  kalCerceve.remove(); kalCerceve = null;
+  if (gonderiyor) {
+    gonderenKaldir();
+    gonderenCerceve = kalCerceve;
+    Object.assign(kalCerceve.style, { visibility: "hidden", pointerEvents: "none", width: "1px", height: "1px", zIndex: "-1" });
+    const f = kalCerceve; setTimeout(() => { if (gonderenCerceve === f) gonderenKaldir(); }, 10 * 60 * 1000);
+  } else kalCerceve.remove();
+  kalCerceve = null;
   if (!paused) { gaze.pause(false); if (analyzerHazir) analyzer?.start(); }
   // El ve duygu kutuları açıksa yeniden başlar (test açıkken kamera hazır olunca başlatılmamış olabilirler)
   if ($("#autoHandChk").checked && stream) handDet.setEnabled(true).catch(() => {});
@@ -773,7 +856,13 @@ function bakisTestiKapat() {
   if (gaze.restore()) { store.set(BAKIS_TAMAM(), true); gazeStatus("ok"); toast(GELISMIS ? `👁️ Kalibrasyon yüklendi: ${gaze.secim?.ad || "ana model"}` : "👁️ Bakış kalibrasyonu tamam", 5000); }
   else toast("Kalibrasyon kaydedilmedi; tekrar deneyebilirsiniz.", 5000);
 }
-addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.tip === "bakis-testi-kapat") bakisTestiKapat(); });
+// 14.12: bakış testinden kalan (tarayıcı gönderim bitmeden kapandıysa) kare/kayıt gönderimleri burada yeniden gönderilir (static/bekleyen.js)
+window.Bekleyen?.otomatik?.((o) => window.OlayGunlugu?.ekle("bekleyenGonderim", o));   // açılışta, bağlantı gelince, 2 dk'da bir
+addEventListener("message", (e) => {
+  if (e.origin !== location.origin) return;
+  if (e.data?.tip === "bakis-testi-kapat") bakisTestiKapat(!!e.data.gonderiyor);
+  else if (e.data?.tip === "bakis-testi-gonderim-bitti" && gonderenCerceve && e.source === gonderenCerceve.contentWindow) gonderenKaldir();
+});
 $("#gazeCalBtn").onclick = bakisTestiAc;
 $("#gazeRecalBtn").onclick = bakisTestiAc;
 $("#gazeFsBtn").onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
@@ -799,8 +888,26 @@ const handDet = new HandRaiseDetector($("#video"), {
   },
   onThumb: () => {
     if (!SID) return;
-    ev({ type: "reaction", emoji: "👍" }); floatEmoji("👍");
+    ev({ type: "reaction", emoji: "👍", how: "el" }); floatEmoji("👍");
     toast("👍 Başparmak işaretiniz “Anladım” olarak gönderildi.", 3000);
+  },
+  onThumbDown: () => {   // 14.12: 👎 = "Anlamadım" (❓ tepkisiyle aynı sayaç)
+    if (!SID) return;
+    ev({ type: "reaction", emoji: "❓", how: "el" }); floatEmoji("❓");
+    toast("👎 Başparmak aşağı işaretiniz “Anlamadım” olarak gönderildi.", 3000);
+  },
+  // Yardım işareti (14.12): SESSİZ. Öğrencinin ekranında hiçbir şey görünmez (yanındaki kişi görmesin); bağlantı yoksa sessizce sıraya
+  // girer. Öğretmen "Gördüm" deyince öğrenciye sıradan görünen bir bildirim gelir (gizli onay; anlamı ders başında anlatılır).
+  onYardim: () => {
+    if (!SID) return;
+    const govde = { code: CODE, sid: SID, type: "yardim" };
+    api("/api/event", govde).catch((err) => { if (agHatasi(err) && EV_KUYRUK.length < 100) EV_KUYRUK.push({ govde, t: Date.now(), sessiz: true }); });
+  },
+  onUygunsuz: () => {   // 14.12: orta parmak; yalnız öğrenciye uyarı + kalıcı kayıt (öğretmene gitmez)
+    if (!SID) return;
+    toast("⚠️ Kamerada uygunsuz bir el hareketi algılandı. Bu hareket kayda geçti.", 6000);
+    const govde = { code: CODE, sid: SID, type: "uygunsuz" };
+    api("/api/event", govde).catch((err) => { if (agHatasi(err) && EV_KUYRUK.length < 100) EV_KUYRUK.push({ govde, t: Date.now(), sessiz: true }); });
   },
 });
 (() => {
@@ -820,7 +927,8 @@ const handDet = new HandRaiseDetector($("#video"), {
   setInterval(() => {
     if (!chk.checked || !handDet.ready || !handDet.enabled) return;
     const i = handDet.info;
-    const bas = i.thumbHold > 0 && !handDet.thumbLatched ? `👍 Anladım ${Math.min(i.thumbHold, HAND_CFG.THUMB_HOLD).toFixed(1)} / ${HAND_CFG.THUMB_HOLD} sn` : "";
+    const bas = i.thumbHold > 0 && !handDet.thumbLatched ? `👍 Anladım ${Math.min(i.thumbHold, HAND_CFG.THUMB_HOLD).toFixed(1)} / ${HAND_CFG.THUMB_HOLD} sn`
+      : i.downHold > 0 && !handDet.downLatched ? `👎 Anlamadım ${Math.min(i.downHold, HAND_CFG.THUMB_HOLD).toFixed(1)} / ${HAND_CFG.THUMB_HOLD} sn` : "";
     if (!GELISMIS) { $("#handStatus").textContent = i.up ? `✋ El kaldırıldı ${Math.min(i.hold, HAND_CFG.HOLD).toFixed(1)} / ${HAND_CFG.HOLD} sn` : bas; return; }
     if (bas) { $("#handStatus").textContent = bas; return; }
     $("#handStatus").textContent = !i.hand ? "El görünmüyor" :

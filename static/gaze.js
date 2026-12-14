@@ -342,6 +342,9 @@ class GazeTracker {
     // Sayfanın ekrandaki yeri fare olaylarından ölçülür: e.screenX - e.clientX (pencere kenarı + araç çubuğu).
     this.inner = null;
     addEventListener("pointermove", (e) => this._learnOffset(e), { passive: true });
+    // 14.12: Mac'te dokunmatik yüzeyle yalnız kaydırınca pointermove gelmeyebiliyor; tekerlek/tıklama da sayfanın yerini verir
+    addEventListener("wheel", (e) => this._learnOffset(e), { passive: true });
+    addEventListener("pointerdown", (e) => this._learnOffset(e), { passive: true });
   }
 
   async load() {
@@ -733,6 +736,15 @@ class GazeTracker {
     if (x != null && !document.hidden && this.win.n % 3 === 0) this.win.scr.push([t != null ? t * 1000 : performance.now(), x / innerWidth, y / innerHeight]);  // tam ekran izi (sayfa oranı, ekran dışı dahil)
   }
 
+  /** 14.12: bakış neden gelmiyor (kayda ve öğretmene): "model_yok" | "ekran_degisti" | "takip_yok" | "kaba" | "pencere_kucuk" | "yer_olculmedi" | "aktif" */
+  durumKodu() {
+    if (!this.model) return "model_yok";
+    if (this.stale) return "ekran_degisti";
+    if (!this.tracking) return "takip_yok";
+    if (this.coarse) return "kaba";
+    if (this.blocked) return /küçük/.test(this.blocked) ? "pencere_kucuk" : "yer_olculmedi";
+    return "aktif";
+  }
   /** Son gönderimden bu yana özet: {cal, region, share, pts} ya da kalibre değilse {cal:false} */
   flush() {
     const w = this.win;

@@ -112,9 +112,9 @@
       </div>
     </div>
     <div class="kpis">
-      <div class="card kpi"><div class="l">Sınıf dikkati</div><div class="v" id="kAtt">–</div><div class="s">çevrim içi öğrenci ortalaması</div></div>
-      <div class="card kpi"><div class="l">Enerji</div><div class="v" id="kEn">–</div><div class="s">uyanıklık / yorgunluk</div></div>
-      <div class="card kpi"><div class="l">Baskın duygu</div><div class="v" id="kEmo" style="font-size:26px;padding:4px 0">–</div><div class="s" id="kEmoS">&nbsp;</div></div>
+      <div class="card kpi"><div class="l">Sınıf dikkati</div><div class="v" id="kAtt">–</div><div class="s">çevrim içi öğrenci ortalaması</div><div class="s" id="kAttK" style="margin-top:6px"></div></div>
+      <div class="card kpi"><div class="l">Enerji</div><div class="v" id="kEn">–</div><div class="s">uyanıklık / yorgunluk</div><div class="s" id="kEnK" style="margin-top:6px"></div></div>
+      <div class="card kpi"><div class="l">Baskın duygu</div><div class="v" id="kEmo" style="font-size:26px;padding:4px 0">–</div><div class="s" id="kEmoS">&nbsp;</div><div class="s" id="kEmoK" style="margin-top:6px"></div></div>
       <div class="card kpi"><div class="l">Katılım</div><div class="v" id="kPres">0</div><div class="s" id="kPresS">öğrenci çevrim içi</div></div>
     </div>
 
@@ -135,6 +135,13 @@
         <div>
           <canvas id="heat" class="heat"></canvas>
           <div class="small muted" style="margin-top:6px">Isı haritası: öğrencilerin son ~10 saniyede <b>materyalin</b> (yayınınızın / paylaştığınız ekranın) neresine baktığı. Kırmızı = en çok bakılan.</div>
+          <canvas id="sayfaHeat" class="heat" style="margin-top:12px"></canvas>
+          <div class="small muted" style="margin-top:6px">Genel ısı: öğrencilerin son ~10 saniyede <b>ders sayfasının tamamında</b> (materyal, sohbet, kamera, düğmeler) neresine baktığı.</div>
+          <h4 style="margin:16px 0 6px">Ders boyunca (birikimli)</h4>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div><canvas id="heatTop" class="heat"></canvas><div class="small muted">Materyal · dersin başından beri</div></div>
+            <div><canvas id="sayfaHeatTop" class="heat"></canvas><div class="small muted">Genel (sayfa) · dersin başından beri</div></div>
+          </div>
         </div>
         <div>
           <div class="kpi"><div class="l">Şu an materyale bakan</div><div class="v" id="kMat">–</div></div>
@@ -167,6 +174,10 @@
       <h3>Konu ve duyuru</h3>
       <form class="row" id="topicForm"><input id="topicIn" placeholder="Güncel konu"><button class="btn sm">Güncelle</button></form>
       <form class="row" id="annForm" style="margin-top:8px"><input id="annIn" placeholder="Öğrencilere duyuru"><button class="btn sm">Gönder</button></form>
+      <form class="row" id="pollForm" style="margin-top:8px" title="Öğrenciler başlarıyla (evet: aşağı-yukarı, hayır: sağa-sola) ya da düğmeyle 20 sn içinde cevaplar">
+        <input id="pollIn" maxlength="200" placeholder="Evet/hayır sorusu (boşsa: Takip ediyor musunuz?)"><button class="btn sm">❔ Sor</button>
+        <button type="button" class="btn sm" id="dikkatSoruBtn" title="Öğrencilere 20 sn için “Az önce aklınız dersteydi mi?” sorusu gider; cevaplar dikkat ölçümünün doğruluğunu sınamak için kaydedilir">🧠 Dikkat yoklaması</button></form>
+      <div id="pollSonuc" class="small" style="margin-top:6px"></div>
     </div>
     <div class="card">
       <div class="row" style="justify-content:space-between;margin-bottom:8px">
@@ -191,6 +202,7 @@
 
 <script src="/common.js"></script>
 <script src="/veri_durum.js"></script>
+<script src="/ogrenci_gunluk.js"></script>
 <script src="/teacher.js"></script>
 <script src="/teacher-live.js"></script>
 </body>

@@ -141,7 +141,9 @@ console.log("sayfa_sira: yüzsüz ders kaydı duraklar");
   const o4 = fs.readFileSync(new URL("../static/student.js", import.meta.url), "utf8");
   assert.match(o4, /if \(paused \|\| kalCerceve \|\| bitiyor \|\| document\.hidden \|\| !analyzer\?\.running \|\| DIKKAT_SORU\.kart\) \{ dikkatSoruKur\(\); return; \}/);
   assert.match(o4, /const zaman = setTimeout\(\(\) => bitir\(null\), DIKKAT_SORU\.SURE \* 1000\);/);
-  assert.match(o4, /sendTimer = setInterval\([^\n]*\n    dikkatSoruKur\(\);/);
+  // 14.12 (kullanıcı kararı): kendiliğinden kurulmaz; öğretmen "dikkat_soru" gönderince sorulur
+  assert.doesNotMatch(o4, /sendTimer = setInterval\([^\n]*\n    dikkatSoruKur\(\);/);
+  assert.match(o4, /m\.type === "dikkat_soru"\) dikkatSoruSor\(\)/);
 }
 console.log("sayfa_sira: dikkat sorusu");
 

@@ -49,5 +49,7 @@
     : e.yontem === "bilmiyorum" ? "bilmiyor"
     : e.yontem === "kart" ? `${String(e.kartInc).replace(".", ",")} inç (kartla ölçüldü${e.inc ? `; beyan ${String(e.inc).replace(".", ",")}` : ""})`
     : `${String(e.inc).replace(".", ",")} inç (beyan)`;
-  G.EkranBoyu = { KART_MM, INC_LISTE, kartHesap, kayit, otoBul, saklaAnahtar, metin };
+  // 14.12: dizüstünün kendi ekranının adı (Mac: "Yerleşik Retina Ekran") model söylemez; sunucudaki ekranlar.py _GENEL_AD ile aynı
+  const yerlesikAd = (ad) => typeof ad === "string" && /generic|pnp|default|varsay[ıi]lan|internal|dahili|built-?in|yerle[şs]ik|retina|color lcd/i.test(ad);
+  G.EkranBoyu = { KART_MM, INC_LISTE, kartHesap, kayit, otoBul, saklaAnahtar, metin, yerlesikAd };
 })(typeof window !== "undefined" ? window : globalThis);

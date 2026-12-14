@@ -269,6 +269,37 @@ def olay_ekle(con, lesson, sid, t, kind, data):
                     (lesson, sid, t, kind, _js(data)))
 
 
+def son_kalibrasyon(con, lesson, sid):
+    """Öğrencinin bu dersteki son kalibrasyon raporu ve geliş zamanı: (t, rapor). Yoksa None."""
+    r = con.execute("SELECT t, report FROM calibrations WHERE lesson_code=? AND sid=? ORDER BY t DESC, rowid DESC LIMIT 1",
+                    (lesson, sid)).fetchone()
+    if not r or not r["report"]:
+        return None
+    rep = json.loads(r["report"])
+    return (r["t"], rep) if isinstance(rep, dict) else None
+
+
+def ogrenci_olaylari(con, lesson, sid, haric=(), n=200):
+    """Bir öğrencinin bu dersteki olayları, en yenisi önce (en çok n). `haric` türleri hiç okunmaz.
+    Evet/hayır cevabına sorunun metni eklenir (soru sınıf olayıdır, öğrenciye bağlı değil); bulunamazsa None."""
+    ph = ",".join("?" * len(haric))
+    rows = con.execute(
+        "SELECT t, kind, data FROM events WHERE lesson_code=? AND sid=?"
+        + (f" AND kind NOT IN ({ph})" if haric else "") + " ORDER BY t DESC, rowid DESC LIMIT ?",
+        (lesson, sid, *haric, n)).fetchall()
+    out = [{"t": r["t"], "kind": r["kind"], "data": json.loads(r["data"]) if r["data"] else None} for r in rows]
+    if any(o["kind"] == "poll_answer" for o in out):
+        sorular = {}
+        for r in con.execute("SELECT data FROM events WHERE lesson_code=? AND sid IS NULL AND kind='poll'", (lesson,)):
+            d = json.loads(r["data"]) if r["data"] else None
+            if isinstance(d, dict) and d.get("id"):
+                sorular[d["id"]] = d.get("text")
+        for o in out:
+            if o["kind"] == "poll_answer" and isinstance(o["data"], dict):
+                o["data"] = {**o["data"], "soru": sorular.get(o["data"].get("id"))}
+    return out
+
+
 def katilimci_ekle(con, code):
     c = str(code).strip().upper()
     if not _KOD.match(c):

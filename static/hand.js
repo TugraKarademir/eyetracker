@@ -27,6 +27,7 @@ const HAND_CFG = {
   // 👍 (Anladım): modelin hazır "Thumb_Up" hareketi bu güvenle THUMB_HOLD sn sürerse bir kez; el inip GAP sn geçene dek tekrar etmez.
   // Elle seçilmiş başlangıç değerleri, doğrulanmadı.
   THUMB_SCORE: 0.7, THUMB_HOLD: 2.0,
+  // 👎 (Anlamadım, 14.12): modelin "Thumb_Down" hareketi, 👍 ile aynı güven ve süre kuralı (doğrulanmadı)
 };
 
 class HandRaiseDetector {
@@ -35,9 +36,14 @@ class HandRaiseDetector {
    * @param getFace    () => {t, eyeY, top} | null   (gaze.js yüz konumu, normalize)
    * @param onRaise    () => void   el HOLD sn kaldırılı kalınca bir kez çağrılır
    */
-  constructor(video, { getFace = () => null, onRaise = () => {}, onThumb = () => {}, onSonuc = null } = {}) {
-    Object.assign(this, { video, getFace, onRaise, onThumb, onSonuc });
+  constructor(video, { getFace = () => null, onRaise = () => {}, onThumb = () => {}, onThumbDown = () => {}, onYardim = () => {}, onUygunsuz = () => {}, onSonuc = null } = {}) {
+    Object.assign(this, { video, getFace, onRaise, onThumb, onThumbDown, onYardim, onUygunsuz, onSonuc });
+    // Yardım işareti (static/yardim_isareti.js): algılanınca yalnız onYardim çağrılır; günlüğe ve ekrana hiçbir şey yazılmaz
+    this.yardim = (typeof window !== "undefined" && window.YardimIsareti && window.Parmak) ? window.YardimIsareti.olustur(window.Parmak.parmaklar) : null;
+    // Uygunsuz el hareketi (static/uygunsuz_hareket.js): algılanınca onUygunsuz çağrılır
+    this.uygunsuz = (typeof window !== "undefined" && window.UygunsuzHareket && window.Parmak) ? window.UygunsuzHareket.olustur(window.Parmak.acikParmaklar, window.Parmak.dik) : null;
     this.thumbSince = null; this.lastThumb = 0; this.thumbLatched = false;
+    this.downSince = null; this.lastDown = 0; this.downLatched = false;
     this.ready = false; this.enabled = false; this.loading = null;
     this.upSince = null; this.lastUp = 0; this.latched = false;
     this.info = { hand: false, gesture: null, score: 0, up: false, hold: 0 };
@@ -80,7 +86,7 @@ class HandRaiseDetector {
     if (this.enabled) this.loop();
   }
 
-  reset() { this.upSince = null; this.latched = false; this.thumbSince = null; this.thumbLatched = false; this.info = { hand: false, gesture: null, score: 0, up: false, hold: 0, thumbHold: 0 }; }
+  reset() { this.upSince = null; this.latched = false; this.thumbSince = null; this.thumbLatched = false; this.downSince = null; this.downLatched = false; this.info = { hand: false, gesture: null, score: 0, up: false, hold: 0, thumbHold: 0, downHold: 0 }; }
 
   loop() {
     clearTimeout(this.timer);
@@ -214,14 +220,28 @@ class HandRaiseDetector {
     else if (t - this.lastThumb > HAND_CFG.GAP) { this.thumbSince = null; this.thumbLatched = false; }
     const thumbHold = this.thumbSince != null ? t - this.thumbSince : 0;
     if (thumbHold >= HAND_CFG.THUMB_HOLD && !this.thumbLatched) { this.thumbLatched = true; this._log(t, "👍 ANLADIM", extra); this.onThumb(); }
+    // 👎: aynı kural "Thumb_Down" için
+    const down = (r.gestures || []).some((g) => g?.[0]?.categoryName === "Thumb_Down" && g[0].score >= HAND_CFG.THUMB_SCORE);
+    if (down) { this.lastDown = t; if (this.downSince == null) this.downSince = t; }
+    else if (t - this.lastDown > HAND_CFG.GAP) { this.downSince = null; this.downLatched = false; }
+    const downHold = this.downSince != null ? t - this.downSince : 0;
+    if (downHold >= HAND_CFG.THUMB_HOLD && !this.downLatched) { this.downLatched = true; this._log(t, "👎 ANLAMADIM", extra); this.onThumbDown(); }
+    // El yüze değiyorsa (az da olsa) ya da son 1 sn içinde yüzü örttüyse yardım işareti/uygunsuz hareket aranmaz (yanlış alarm).
+    // 14.12 (kullanıcı kararı): parmakla sayı (1–5) kaldırıldı; el kaldırma ile karışıyordu.
+    const yuzYakin = (!!box && (r.landmarks || []).some((lm) => HandRaiseDetector.overlap(lm, box) > 0))
+      || (this.occludedAt != null && t - this.occludedAt < 1);
+    // 14.12: yardım işareti genelde yüzün önünde yapılır; yüze değme engeli (yuzYakin) onu hiç algılatmıyordu, bu yüzden burada yok.
+    // Algılanınca el kaldırma sayacı sıfırlanır (açık avuç el kaldırma sayılmasın).
+    if (this.yardim && this.yardim.ekle(t, (r.landmarks || []).length === 1 ? r.landmarks[0] : null)) { this.upSince = null; try { this.onYardim(); } catch {} }
+    if (this.uygunsuz && this.uygunsuz.ekle(t, (r.landmarks || []).length === 1 && !yuzYakin ? r.landmarks[0] : null)) { try { this.onUygunsuz(); } catch {} }
     this.prevHand = hand;
-    this.info = { hand, gesture: best, score: bestScore, up, hold, faceOk: !!face, occluded, thumbHold };
+    this.info = { hand, gesture: best, score: bestScore, up, hold, faceOk: !!face, occluded, thumbHold, downHold };
     // Kayıt kancası (ders: beden verisi): her ölçümde eller (21 nokta normalize x, y, z), yön etiketi, hareket adı/güveni,
     // elin yüzü örtüp örtmediği ve kural kararları. Görüntü yok.
     if (this.onSonuc) {
       const y = (v) => (Number.isFinite(v) ? +v.toFixed(4) : null);
       try {
-        this.onSonuc({ ep: Math.round(performance.timeOrigin + t * 1000), ortulu: occluded ? 1 : 0, kalkik: up ? 1 : 0, bas: thumb ? 1 : 0,
+        this.onSonuc({ ep: Math.round(performance.timeOrigin + t * 1000), ortulu: occluded ? 1 : 0, kalkik: up ? 1 : 0, bas: thumb ? 1 : 0, basAsagi: down ? 1 : 0,
           eller: (r.landmarks || []).map((lm, i) => ({ yon: (r.handedness || r.handednesses)?.[i]?.[0]?.categoryName ?? null,
             hareket: r.gestures?.[i]?.[0]?.categoryName ?? null, guven: y(r.gestures?.[i]?.[0]?.score),
             n: lm.map((p) => [y(p.x), y(p.y), y(p.z)]) })) });

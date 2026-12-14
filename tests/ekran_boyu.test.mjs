@@ -54,4 +54,9 @@ console.log("ekran_boyu: tamam");
   s = await otoBul({ sw: 1, sh: 1, getir: async () => { throw new Error("ağ"); }, ekranlar: null, izinIste: true });
   assert.deepEqual({ ...s }, { ekran: null, ad: null });
 }
+{ // 14.12: Mac'in yerleşik ekran adı tanınmaz sayılır (kullanıcıya kartla ölçmesi söylenir)
+  const { yerlesikAd } = ctx.EkranBoyu;
+  for (const ad of ["Yerleşik Retina Ekran", "Built-in Retina Display", "Color LCD"]) assert.ok(yerlesikAd(ad), ad);
+  assert.ok(!yerlesikAd("LG E2240")); assert.ok(!yerlesikAd(null));
+}
 console.log("ekran_boyu otomatik: tamam");

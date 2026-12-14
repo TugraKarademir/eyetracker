@@ -104,7 +104,10 @@ function handle(m) {
     case "alert": addAlert(m.alert); toast("⚠️ " + m.alert.text); return;
     case "chat": addChat(m.msg); return;
     case "hand": if (m.up) toast(`✋ ${m.name} söz istiyor`); return;
-    case "reaction": floatEmoji(m.emoji); return;
+    case "reaction": floatEmoji(m.emoji); toast(`${m.emoji} ${m.name || "Öğrenci"}: ${TEPKI_AD[m.emoji] || ""}${m.how === "el" ? " (el işareti)" : ""}${m.gecikme ? ` · ${m.gecikme} sn gecikmeli (bağlantı koptu)` : ""}`); return;
+    case "poll": renderPoll(m.poll); return;
+    case "yardim": renderYardim(m.yardim); return;
+    case "uygunsuz": toast(`⚠️ ${m.name || "Öğrenci"}: kamerada uygunsuz el hareketi algılandı (bu derste ${m.n}. kez; otomatik algılama, yanlış olabilir)`, 8000); return;
     case "material": MAT.active = m.active; renderMaterials(); return;
     case "signal": window.LIVE?.onSignal(m); return;
     case "ended": window.LIVE?.stop(true); es.close(); location.href = "/report.html?code=" + CODE; return;
@@ -127,12 +130,20 @@ function renderState(s) {
   const domKey = a.present && Object.values(a.emotions).some((v) => v > 0) ? Object.entries(a.emotions).sort((x, y) => y[1] - x[1])[0][0] : null;   // duygusu ölçülen öğrenci yoksa boş
   $("#kEmo").textContent = domKey ? `${EMO[domKey].icon} ${EMO[domKey].label}` : "–";
   $("#kEmoS").textContent = domKey ? `${a.emotions[domKey]} / ${a.present} öğrenci` : " ";
+  // 14.12: ders boyunca (birikimli) değerler, anlık olanların altında
+  const K = s.kum;
+  $("#kAttK").innerHTML = `Ders boyunca: <b style="color:${levelColor(K?.attention)}">${K?.attention == null ? "veri yok" : "%" + K.attention}</b>`;
+  $("#kEnK").innerHTML = `Ders boyunca: <b style="color:${levelColor(K?.energy)}">${K?.energy == null ? "veri yok" : "%" + K.energy}</b>`;
+  const ed = Object.entries(K?.emotions || {}).sort((x, y) => y[1] - x[1]).slice(0, 3);
+  $("#kEmoK").innerHTML = `Ders boyunca: ${ed.length ? ed.map(([e, v]) => `${EMO[e]?.icon || ""} ${esc(EMO[e]?.label || e)} <b>%${v}</b>`).join(" · ") : "veri yok"}`;
   if (a.present) emotionBars($("#emoBars"), a.emotions); else $("#emoBars").innerHTML = '<span class="muted small">veri yok (çevrim içi öğrenci yok)</span>';
   const rc = Object.entries(s.reactions || {});
-  $("#reacts").innerHTML = rc.length ? rc.map(([e, n]) => `<span>${e} <b>${n}</b></span>`).join("") : '<span class="muted small">Henüz tepki yok</span>';
+  $("#reacts").innerHTML = rc.length ? rc.map(([e, n]) => `<span title="${TEPKI_AD[e] || ""}">${e} ${TEPKI_AD[e] ? `<span class="muted small">${TEPKI_AD[e]}</span> ` : ""}<b>${n}</b></span>`).join("") : '<span class="muted small">Henüz tepki yok</span>';
+  renderPoll(s.poll); renderYardim(s.yardim || []);
   drawLineChart($("#chart"), s.timeline, CHART_SERIES);
   renderGaze(s);
   renderStudents(s.students);
+  gunlukGuncelle(s.students);
 }
 
 function statusText(st) {
@@ -220,6 +231,17 @@ $("#students").onclick = (e) => {
 // ---------------------------------------------------------------- öğrenci ayrıntısı
 // Yalnız öğrencinin gönderdiği sayılar: kamera görüntüsü tasarım gereği sunucuya hiç gelmez.
 let ayrintiSid = null, ayrintiZaman = null;
+// 14.12 (kullanıcı isteği): canlı gözlem günlüğü. Her anlık görüntüde öğrencinin durumu / duygusu / bakış bölgesi değiştiyse satır
+// eklenir (üstüne yazılmaz); panel açıldığından beri birikir, pencere kapalıyken de (static/ogrenci_gunluk.js). Yalnız bu tarayıcıda, bellekte.
+const GUNLUK = new Map();
+const saatSn = (t) => new Date(t * 1000).toLocaleTimeString("tr-TR");
+function gunlukGuncelle(list, t = Date.now() / 1000) {
+  if (!window.OgrenciGunluk) return;
+  for (const st of list || []) {
+    if (!GUNLUK.has(st.id)) GUNLUK.set(st.id, { onceki: null, satirlar: [] });
+    OgrenciGunluk.ekle(GUNLUK.get(st.id), st, t, { EMO, AOI, HSE_AD });
+  }
+}
 const ayrintiDlg = document.createElement("dialog");
 ayrintiDlg.id = "ayrinti";
 Object.assign(ayrintiDlg.style, { width: "min(980px, 94vw)", maxHeight: "92vh", padding: "0", border: "1px solid var(--border)", borderRadius: "14px", background: "var(--surface)", color: "var(--text)" });
@@ -249,10 +271,11 @@ async function ayrintiYenile() {
   // Okuma bozulmasın (kullanıcı isteği 08.12.2026): öğretmen pencerede metin seçmişse bu tur atlanır; kaydırma konumu korunur
   const sec = getSelection();
   if (sec && !sec.isCollapsed && ayrintiDlg.contains(sec.anchorNode)) return;
-  const kay = ayrintiDlg.querySelector("[data-kaydir]"), ust = kay ? kay.scrollTop : 0;
+  gunlukGuncelle([d]);
+  // Ana kaydırma ve listelerin kaydırma konumları yeniden çizimden sonra korunur
+  const kon = new Map([...ayrintiDlg.querySelectorAll("[data-kaydir]")].map((x) => [x.dataset.kaydir, x.scrollTop]));
   ayrintiCiz(d);
-  const yeni = ayrintiDlg.querySelector("[data-kaydir]");
-  if (yeni && ust) yeni.scrollTop = ust;
+  ayrintiDlg.querySelectorAll("[data-kaydir]").forEach((x) => { const u = kon.get(x.dataset.kaydir); if (u) x.scrollTop = u; });
 }
 
 const yuzde = (v) => v == null ? "–" : `%${v}`;
@@ -274,12 +297,16 @@ function ayrintiCiz(d) {
         <div class="muted small">${esc(durum.join(" · "))} · katıldı ${fmtTime(d.joined)}${d.pcode ? ` · kod ${esc(d.pcode)}` : ""}</div></div>
       <button class="btn sm" data-kapat>✕ Kapat</button>
     </div>
-    <div data-kaydir style="padding:14px 18px;display:grid;gap:12px;overflow:auto;max-height:calc(92vh - 70px)">
+    <div data-kaydir="ana" style="padding:14px 18px;display:grid;gap:12px;overflow:auto;max-height:calc(92vh - 70px)">
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">
         ${kutu("Dikkat (şimdi · son ~1 dk)", `<b style="font-size:22px;color:${levelColor(d.attention)}">${d.online && d.attention != null ? d.attention : "–"}</b> <span class="muted">· ${ort(1) ?? "–"}</span>`)}
         ${kutu("Enerji (şimdi · son ~1 dk)", `<b style="font-size:22px">${d.online && d.energy != null ? d.energy : "–"}</b> <span class="muted">· ${ort(2) ?? "–"}</span>`)}
         ${kutu("Materyale bakış (son ~1 dk)", `<b style="font-size:22px;color:${levelColor(d.materialPct)}">${yuzde(d.materialPct)}</b>`)}
         ${kutu("Etkileşim", `✋ ${d.hands} · 💬 ${d.messages} · 👍 ${d.reactions}`)}
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px">
+        ${kutu(`Olaylar (bu ders, en yeni üstte) · ${(d.olaylar || []).length}`, olayListesi(d))}
+        ${kutu("Canlı gözlem (panel açıldığından beri; değişince eklenir, en yeni üstte)", gozlemListesi(d.id))}
       </div>
       ${kutu("Dikkat · enerji · materyal (son 10 dk)", `<canvas id="ayChart" style="width:100%;height:170px;display:block"></canvas>`)}
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px">
@@ -288,12 +315,13 @@ function ayrintiCiz(d) {
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
         ${kutu("Bakış bölgeleri (ders boyunca)", `<div id="ayAoi"></div>`)}
-        ${kutu("Duygu (HSEmotion)", h
+        ${kutu("Duygu (ders boyunca, yüz görünen ölçümler)", duyguDagilimHtml(smp))}
+        ${kutu("Duygu (HSEmotion)", (h
           ? `${satir("En olası", `${HSE_AD[h.top] || esc(h.top)} %${Math.round(100 * h.p)}`)}${satir("Valence (olumsuz → olumlu)", h.valence.toFixed(2))}${satir("Arousal (sakin → uyarılmış)", h.arousal.toFixed(2))}${ayr ? `<div class="muted" style="font-size:11px;margin-top:4px">Öğrenci ${ayr.nerede}${ayr.sure ? ` (${ayr.sure})` : ""}; kamera ölçmeye devam ediyor</div>` : ""}`
-          : `<span class="muted small">${!d.online ? "Çevrim dışı" : ayr && (m.tabHidden ?? d.tabHidden) ? `Tarayıcı değişti (${ayr.nerede}${ayr.sure ? `, ${ayr.sure}` : ""}): öğrenci sayfaya dönünce yeniden gelir` : "Öğrenci HSEmotion paylaşımını açmamış ya da yüzü görünmüyor"}</span>`)}
+          : `<span class="muted small">${!d.online ? "Çevrim dışı" : ayr && (m.tabHidden ?? d.tabHidden) ? `Tarayıcı değişti (${ayr.nerede}${ayr.sure ? `, ${ayr.sure}` : ""}): öğrenci sayfaya dönünce yeniden gelir` : "Şu an ölçüm yok (yüz görünmüyor ya da paylaşım kapalı)"}</span>`) + hseBirikim(ayrintiSid))}
         ${kutu("Bakış kalibrasyonu", kal
           ? `${satir("Model", esc(kal.model || "ana model"))}${satir("Hata", kal.acc != null ? `~${kal.acc} px` : "–")}${satir("3×3 isabet", yuzde(kal.hit3))}${satir("Zaman", fmtTime(kal.t))}`
-          : `<span class="muted small">${d.gazeCal ? "Kalibre (bu derste rapor gelmedi)" : "Bakış takibi kapalı"}</span>`)}
+          : `<span class="muted small">${d.gazeCal ? "Kalibre (bu derste rapor gelmedi)" : "veri yok: bu derste kalibrasyon raporu gelmedi, bakış takibi kapalı"}</span>`)}
         ${d.demo || !window.VeriDurum ? "" : (() => {
           const v = VeriDurum.veriDurum(d), x = d.veri, k = d.katilimci || {}, e = k.ekranBoyu;
           const yas = (s) => (s == null ? "veri yok" : `${s} sn önce`);
@@ -315,6 +343,34 @@ function ayrintiCiz(d) {
   else $("#ayAoi").innerHTML = '<span class="muted small">veri yok</span>';
   sayfaIsiCiz($("#aySayfa"), d);
   drawHeat($("#ayMat"), d.heat, { bg: window.LIVE?.on ? $("#myVideo") : null, empty: d.gazeCal ? "Materyale düşen bakış yok" : "Bakış takibi kapalı" });
+}
+
+const listeKutu = (ad, satirlar) => `<div data-kaydir="${ad}" style="max-height:220px;overflow:auto;font-size:13px">${satirlar}</div>`;
+function olayListesi(d) {
+  if (d.demo) return '<span class="muted small">Demo öğrenci: olay kaydı tutulmaz</span>';
+  const L = (d.olaylar || []).map((e) => [e, window.OgrenciGunluk?.olayMetin(e)]).filter(([, m]) => m);
+  if (!L.length) return '<span class="muted small">veri yok (bu derste bu öğrenciye ait olay kaydı yok)</span>';
+  return listeKutu("olay", L.map(([e, m]) => `<div style="padding:3px 0;border-bottom:1px solid var(--border)"><span class="muted">${saatSn(e.t)}</span> · <b>${esc(m.ad)}</b>${m.ayrinti ? ` · ${m.ayrinti}` : ""}</div>`).join(""));
+}
+function gozlemListesi(sid) {
+  const L = GUNLUK.get(sid)?.satirlar || [];
+  if (!L.length) return '<span class="muted small">veri yok</span>';
+  return listeKutu("gozlem", L.map((x) => `<div style="padding:3px 0;border-bottom:1px solid var(--border)"><span class="muted">${saatSn(x.t)}</span> · ${esc(x.alan)}: <b>${esc(x.deger)}</b></div>`).join(""));
+}
+// 14.12: HSEmotion birikimi (öğretmen paneli açıldığından beri; ogrenci_gunluk.js): son geçerli değer ve dağılım. Ölçüm yoksa "veri yok".
+function hseBirikim(sid) {
+  const H = GUNLUK.get(sid)?.hse;
+  if (!H?.n) return `<div class="muted small" style="margin-top:4px">Ders boyunca: veri yok</div>`;
+  const son = H.son, once = Math.max(0, Math.round(Date.now() / 1000 - son.t));
+  const dag = Object.entries(H.say).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${HSE_AD[k] || esc(k)} %${Math.round((100 * v) / H.n)}`).join(" · ");
+  return `<div class="small" style="margin-top:6px">Son ölçüm (${once} sn önce): <b>${HSE_AD[son.top] || esc(son.top)}</b> %${Math.round(100 * son.p)}</div>`
+    + `<div class="small muted" style="margin-top:2px">Ders boyunca (${H.n} ölçüm): ${dag}</div>`;
+}
+function duyguDagilimHtml(smp) {
+  const g = window.OgrenciGunluk?.duyguDagilim(smp);
+  if (!g) return '<span class="muted small">veri yok</span>';
+  return Object.keys(EMO).filter((k) => g.yuzde[k] != null).map((k) => `<div class="row" style="justify-content:space-between;font-size:13px"><span>${EMO[k].icon} ${EMO[k].label}</span><b>%${g.yuzde[k]}</b></div>`).join("")
+    + `<div class="muted" style="font-size:11px;margin-top:4px">${g.n} ölçüm (sunucu belleğindeki son ${smp.length} örnekten)</div>`;
 }
 
 // Öğrencinin tarayıcı penceresi oranında kutu; ısı + son noktalar (sayfa dışı noktalar kenara yapışık gösterilir)
@@ -361,6 +417,46 @@ function addChat(m) {
 const send = (body) => api("/api/event", { code: CODE, key: KEY, ...body }).catch((err) => toast(err.message));
 $("#chatForm").onsubmit = (e) => { e.preventDefault(); const v = $("#chatIn").value.trim(); if (v) { send({ type: "chat", text: v }); $("#chatIn").value = ""; } };
 $("#topicForm").onsubmit = (e) => { e.preventDefault(); send({ type: "topic", topic: $("#topicIn").value }); $("#topicIn").blur(); toast("Konu güncellendi"); };
+// 14.12: evet/hayır sorusu (öğrenciler baş hareketi ya da düğmeyle cevaplar; sonuç canlı güncellenir)
+$("#dikkatSoruBtn").onclick = () => { send({ type: "dikkat_soru" }); toast("Dikkat yoklaması gönderildi (20 sn)"); };
+$("#pollForm").onsubmit = (e) => { e.preventDefault(); send({ type: "poll", text: $("#pollIn").value.trim() }); $("#pollIn").value = ""; toast("Soru gönderildi (20 sn)"); };
+// 14.12 (kullanıcı kararı): yardım işareti uyarısı YALNIZ burada. Ekran paylaşımında görünse bile ayrıntı vermesin diye köşede
+// küçük nötr bir düğme ("🔒 Özel uyarı"); ayrıntı ve "Gördüm" ancak tıklanınca açılır. Ses ve uçan emoji yok.
+// "Gördüm": kayda yazılır, öğrenciye gizli onay gider ("✓ Ayarlarınız kaydedildi").
+const YARDIM = { acik: false, L: [] };
+const yardimKutu = document.createElement("div");
+Object.assign(yardimKutu.style, { position: "fixed", right: "16px", bottom: "16px", zIndex: "80", display: "none", maxWidth: "380px",
+  background: "#1c2633", border: "1px solid #f59e0b", borderRadius: "12px", padding: "8px 12px", font: "14px system-ui", color: "#e5e7eb", boxShadow: "0 8px 30px #0008" });
+document.body.append(yardimKutu);
+const saatYaz = (t) => new Date(t * 1000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+function renderYardim(L) {
+  if (L) YARDIM.L = L;
+  const n = YARDIM.L.length;
+  yardimKutu.style.display = n ? "" : "none";
+  if (!n) { YARDIM.acik = false; return; }
+  yardimKutu.innerHTML = `<div style="cursor:pointer;font-weight:600" data-y="ac">🔒 Özel uyarı (${n}) ${YARDIM.acik ? "▾" : "▸"}</div>`
+    + (YARDIM.acik ? YARDIM.L.map((y) => `<div style="margin-top:8px;border-top:1px solid #334155;padding-top:8px">`
+      + `<b>${esc(y.name)}</b> · ${saatYaz(y.t)}${y.n > 1 ? ` (${y.n} kez, son ${saatYaz(y.son)})` : ""}<br>`
+      + `<span class="small">Kamerada <b>yardım işareti</b> (Signal for Help) algılandı. Otomatik algılamadır, yanlış olabilir.<br>`
+      + `Öğrenciyle <b>özel ve güvenli</b> bir yoldan iletişime geçin; yanında biri olabileceğini düşünün, ders içinde açıkça sormayın. `
+      + `Hemen tehlike varsa 112.</span><br>`
+      + `<button class="btn sm" style="margin-top:6px" data-y="gor" data-id="${esc(y.id)}">Gördüm</button> `
+      + `<span class="small muted">öğrenciye gizli onay gider: “✓ Ayarlarınız kaydedildi”</span></div>`).join("") : "");
+}
+yardimKutu.onclick = (e) => {
+  const b = e.target.closest("[data-y]"); if (!b) return;
+  if (b.dataset.y === "ac") { YARDIM.acik = !YARDIM.acik; renderYardim(); }
+  else if (b.dataset.y === "gor") send({ type: "yardim_goruldu", id: b.dataset.id });
+};
+// 14.12: tepkinin anlamı öğretmene yazıyla (önceden yalnız uçan emoji vardı)
+const TEPKI_AD = { "👍": "Anladım", "❓": "Anlamadım", "🐢": "Biraz yavaş", "💡": "Fikrim var", "🎉": "Harika" };
+function renderPoll(p) {
+  const el = $("#pollSonuc");
+  if (!p) { el.innerHTML = ""; return; }
+  el.innerHTML = `❔ <b>${esc(p.text)}</b> ${p.acik ? `<span class="muted">(${p.kalan} sn)</span>` : '<span class="muted">(kapandı)</span>'}<br>`
+    + `✔ Evet <b>${p.evet}</b> · ✖ Hayır <b>${p.hayir}</b> · cevapsız ${p.cevapsiz}`
+    + `<span class="muted"> · başla: evet ${p.evetBas}, hayır ${p.hayirBas}</span>`;
+}
 $("#annForm").onsubmit = (e) => { e.preventDefault(); const v = $("#annIn").value.trim(); if (v) { send({ type: "announce", text: v }); $("#annIn").value = ""; toast("Duyuru gönderildi"); } };
 $("#demoBtn").onclick = () => send({ type: "demo", count: 6 });
 $("#endBtn").onclick = () => { if (confirm("Ders bitirilsin mi? Öğrencilerin bağlantısı kapanır ve rapor oluşturulur.")) send({ type: "end" }); };
@@ -421,7 +517,7 @@ const CHART_SERIES = [
   { key: "energy", color: "var(--c-en)" },
   { key: "material", color: "#f0b429", dash: [5, 4] },
 ];
-let lastHeat = null;
+let lastHeat = null, lastScrHeat = null;
 
 function gazeLine(st) {
   if (!st.online) return "";
@@ -433,7 +529,11 @@ function gazeLine(st) {
 
 function renderGaze(s) {
   const g = s.agg.gaze || { calibrated: 0, regions: {} };
-  lastHeat = s.heat;
+  lastHeat = s.heat; lastScrHeat = { scrHeat: s.scrHeat, scrSize: s.scrSize };
+  // 14.12: birikimli ısılar yalnız durum gelince (2-3 sn'de bir) çizilir; anlık olanlar gibi sürekli değil
+  const ekr = s.students?.find((x) => x.ekran?.vw)?.ekran, calb = !!s.agg?.gaze?.calibrated;
+  drawHeat($("#heatTop"), s.heatTotal, { bg: window.LIVE?.on ? $("#myVideo") : null, empty: "Bu derste materyale düşen bakış yok" });
+  sayfaIsiCiz($("#sayfaHeatTop"), { scrHeat: s.scrHeatTotal, scrSize: s.scrSize, gazeCal: calb || !!s.scrHeatTotal, ekran: ekr });
   $("#gazeCal").textContent = g.calibrated
     ? `${g.calibrated} / ${s.agg.present} çevrim içi öğrencide bakış takibi açık`
     : "Bakış takibi açık öğrenci yok (bakış kalibrasyonu öğrenci derse girince kendiliğinden başlar)";
@@ -452,4 +552,6 @@ setInterval(() => {
     empty: !g?.calibrated ? "Bakış takibi açık öğrenci yok"
       : `Materyale düşen bakış noktası yok${g.regions?.materyal ? "" : " (öğrenciler materyale bakmıyor)"}${live ? "" : " · yayın kapalı"}`,
   });
+  // 14.12: genel (sayfa) ısısı; öğrenci penceresiyle aynı çizim, ilk öğrencinin pencere oranıyla
+  if (lastScrHeat) sayfaIsiCiz($("#sayfaHeat"), { ...lastScrHeat, gazeCal: !!g?.calibrated, ekran: lastState?.students?.find((x) => x.ekran?.vw)?.ekran });
 }, 150);

@@ -14,7 +14,10 @@ assert.ok(bas > 0 && son > bas, "gönderim kodu sayfada bulunamadı");
 const SON = "} finally { clearTimeout(zaman); }\n}";
 const isiBas = html.indexOf("async function isiTestiGonder"), isiSon = html.indexOf(SON, isiBas);
 assert.ok(isiBas > 0 && isiSon > isiBas, "ısı gönderim kodu sayfada bulunamadı");
-const kod = html.slice(bas, son + SON.length) + "\n" + html.slice(isiBas, isiSon + SON.length);
+// 14.12: gönderimler kaliciGonder üzerinden (Bekleyen yoksa düz fetch); tanımı da alınır
+const kgBas = html.indexOf("const kaliciGonder"), kgSon = html.indexOf("\n", html.indexOf("fetch(url", kgBas));
+assert.ok(kgBas > 0 && kgSon > kgBas, "kaliciGonder sayfada bulunamadı");
+const kod = html.slice(kgBas, kgSon) + "\n" + html.slice(bas, son + SON.length) + "\n" + html.slice(isiBas, isiSon + SON.length);
 
 function kur(fetchSahte) {
   const olay = { log: [], hata: [], kaldir: 0, govde: [] };
