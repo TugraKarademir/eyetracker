@@ -176,7 +176,7 @@ function sisKatmani(grid) {
   return off;
 }
 // Materyal görseli + ısı / sis. Noktalar (u,v) görselin içerik dikdörtgenine eşlenir; görsel yoksa boş 16:9 tuval.
-function cizMateryal(canvas, { grid = null, img = null, mod = "isi", kucuk = false } = {}) {
+function cizMateryal(canvas, { grid = null, img = null, mod = "isi", kucuk = false, bosYazi = "görsel yok" } = {}) {
   const T = tuval(canvas); if (!T) return;
   const { ctx, w, h } = T;
   ctx.fillStyle = "#0b0d10"; ctx.fillRect(0, 0, w, h);
@@ -193,7 +193,7 @@ function cizMateryal(canvas, { grid = null, img = null, mod = "isi", kucuk = fal
       ctx.beginPath(); ctx.moveTo(ax, ay + (ah * i) / 4); ctx.lineTo(ax + aw, ay + (ah * i) / 4); ctx.stroke();
     }
     ctx.strokeStyle = "rgba(255,255,255,.18)"; ctx.strokeRect(ax + 0.5, ay + 0.5, aw - 1, ah - 1);
-    ctx.fillStyle = "#8a94a3"; ctx.fillText("görsel yok", w / 2, ay + ah - (kucuk ? 6 : 14));
+    ctx.fillStyle = "#8a94a3"; ctx.fillText(bosYazi, w / 2, ay + ah - (kucuk ? 6 : 14));
   }
   if (grid) {
     let c = _katman.get(grid);
@@ -229,8 +229,26 @@ const OLAY = {
   alert: { label: "Uyarı", color: "#d64545", sekil: "ucgen" },
   hand: { label: "El kaldırma", color: "#e09b17", sekil: "daire" },
   chat: { label: "Sohbet", color: "#3b82f6", sekil: "kare" },
+  // 14.12: etkileşimler. sinif: öğretmenin bütün sınıfa gönderdiği (elmas + kesik çizgi); diğerleri öğrencinin
+  poll: { label: "Evet/hayır sorusu (sınıf)", color: "#0f9d8a", sekil: "elmas", sinif: true },
+  dikkat_soru: { label: "Dikkat yoklaması (sınıf)", color: "#a855f7", sekil: "elmas", sinif: true },
+  poll_answer: { label: "Evet/hayır cevabı", color: "#0f9d8a", sekil: "daire" },
+  dikkat_cevap: { label: "Dikkat yoklaması cevabı", color: "#a855f7", sekil: "daire" },
+  reaction: { label: "Tepki", color: "#22a06b", sekil: "kare" },
+  yardim: { label: "Yardım işareti", color: "#f97316", sekil: "ucgen" },
+  yardim_goruldu: { label: "Yardım: öğretmen gördü", color: "#f97316", sekil: "kare" },
+  uygunsuz: { label: "Uygunsuz el hareketi", color: "#7f1d1d", sekil: "ucgen" },
 };
-function olayGorunur(o) { return OLAY[o.kind] && !(o.kind === "hand" && o.data && o.data.up === false); }
+function olayGorunur(o) { return !!OLAY[o.kind] && !(o.kind === "hand" && o.data && o.data.up === false); }
+// zaman çizelgesi ipucunda olayın kısa ayrıntısı (metin olarak; çağıran kaçışlar)
+function olayDetay(o) {
+  const d = o.data && typeof o.data === "object" ? o.data : {};
+  const eh = (c) => (c === "evet" ? "evet" : c === "hayir" ? "hayır" : null);
+  if (o.kind === "poll_answer") return eh(d.answer) || "";
+  if (o.kind === "dikkat_cevap") return eh(d.cevap) || "cevapsız";
+  if (o.kind === "reaction") return d.emoji != null ? String(d.emoji) : "";
+  return d.text != null ? String(d.text).slice(0, 60) : "";
+}
 
 function cizZaman(canvas, d) {
   const T = tuval(canvas); if (!T) return;
@@ -293,6 +311,10 @@ function cizZaman(canvas, d) {
       continue;
     }
     if (!olayGorunur(o)) continue;
+    if (OLAY[o.kind].sinif) {   // 14.12: sınıf geneli gönderim: renkli kesik çizgi
+      ctx.strokeStyle = OLAY[o.kind].color; ctx.globalAlpha = 0.5; ctx.setLineDash([2, 4]);
+      ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + ih); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
     isaret(ctx, OLAY[o.kind], x, 12);
   }
   canvas._tl = { t0, t1, X, pad, iw, d };
@@ -301,6 +323,7 @@ function isaret(ctx, s, x, y) {
   ctx.fillStyle = s.color; ctx.beginPath();
   if (s.sekil === "ucgen") { ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y - 5); ctx.lineTo(x, y + 4); }
   else if (s.sekil === "kare") ctx.rect(x - 4, y - 4, 8, 8);
+  else if (s.sekil === "elmas") { ctx.moveTo(x, y - 6); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 5, y); }
   else ctx.arc(x, y, 4.5, 0, Math.PI * 2);
   ctx.fill();
 }
@@ -326,7 +349,7 @@ function zamanIpucu(canvas, adOf) {
     const yakin = tl.d.olaylar.filter((o) => olayGorunur(o) && Math.abs(tl.X(o.t) - x) < 6);
     let s = `<b>${mmss(t - tl.t0)}</b> · ${m ? esc(kindOf(m.kind).label + ": " + m.name) : "materyal seçili değil"}<br>`;
     s += z ? `dikkat ${val(z.dikkat, fix1)} · enerji ${val(z.enerji, fix1)} · n=${z.n} örnek (10 sn)` : "bu aralıkta örnek yok";
-    for (const o of yakin) s += `<br>${OLAY[o.kind].label}${o.sid ? " · " + esc(adOf(o.sid)) : ""}${o.data?.text ? ": " + esc(String(o.data.text).slice(0, 60)) : ""}`;
+    for (const o of yakin) { const dt = olayDetay(o); s += `<br>${OLAY[o.kind].label}${o.sid ? " · " + esc(adOf(o.sid)) : ""}${dt ? ": " + esc(dt) : ""}`; }
     ipucu(s, ev);
   };
 }
@@ -605,6 +628,94 @@ async function viewDersler(_p, live) {
   tabloDuzen(APP.querySelector("#dersTbl"), "dersler");
 }
 
+// ---------------------------------------------------------------- 14.12: sayfa ısısı, HSEmotion, bakış durumu, etkileşimler
+const HSE_AD = { Anger: "😠 Öfke", Contempt: "😒 Küçümseme", Disgust: "🤢 İğrenme", Fear: "😨 Korku", Happiness: "😊 Mutluluk", Neutral: "😐 Nötr", Sadness: "😢 Üzüntü", Surprise: "😮 Şaşkınlık" };   // teacher.js HSE_AD ile aynı
+const BAKIS_DURUM_AD = { model_yok: "kalibrasyon yok", ekran_degisti: "ekran değişti", takip_yok: "bakış takibi başlamadı", kaba: "kalibrasyon zayıf",
+  pencere_kucuk: "pencere çok küçük", yer_olculmedi: "sayfanın ekrandaki yeri ölçülmedi", aktif: "aktif" };   // yonetim.BAKIS_DURUM_AD ile aynı
+const ACK_YENI = {
+  sayfaIsi: "Materyalden bağımsız: iyi kalibreli örneklerin sayfa izi (tam ekran bakış, pencereye göre oran) noktalarından 32×18 ızgara. Yalnız sayfa içi (0 ≤ x < 1, 0 ≤ y < 1) noktalar ısıya girer; dışındakiler “sayfa dışı” olarak ayrıca sayılır.",
+  hse: "HSEmotion: öğrencinin tarayıcısında yüz görüntüsünden 8 sınıflı duygu tahmini (en olası sınıf) ve valence (olumsuz −1 → olumlu +1) / arousal (sakin −1 → uyarılmış +1). Yalnız ölçüm gelen 2 sn örnekler; tahmindir.",
+  bakisDurum: "Öğrencinin tarayıcısının her 2 sn örnekte bildirdiği bakış durumu (14.12'den itibaren kaydedilir; öncesi “kayıt yok”, tahmin edilmez). Yüzde = o durumdaki örnek / durumu kayıtlı örnek.",
+};
+const isaretli2 = (v) => (v == null ? YOK : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+// Genel (sayfa) bakış ısısı kartı (tuval + özet); çizim: sayfaIsiCiz
+function sayfaIsiKart(z, id, kapsam, ogrSay) {
+  return `<div class="mat-grid"><div class="card"><h3>${ip("Genel (sayfa) bakış ısısı", ACK_YENI.sayfaIsi)}</h3>
+      <canvas id="${id}" class="big"></canvas>
+      <div class="note">${esc(kapsam)} Sayfa = öğrencinin tarayıcı penceresi (16:9 çerçeveye çizilir; gerçek pencere oranı öğrenciye göre değişir). Materyal ısılarından ayrıdır: materyal gösterilmese de görünür.</div></div>
+    <div class="card"><h3>Özet</h3><dl class="ozet">
+      ${satir(ip("Sayfa içi nokta", "Isıya giren (0 ≤ x < 1, 0 ≤ y < 1) bakış noktası sayısı."), z ? String(z.nokta) : YOK)}
+      ${satir(ip("Sayfa dışı", "Sayfa (pencere) sınırı dışına düşen noktaların payı; n = toplam nokta."), z ? ol(z.disari_pct, z.nokta + z.disari, pctF, "nokta") : YOK)}
+      ${ogrSay ? satir(ip("Öğrenci", "En az bir bakış noktası olan öğrenci."), z ? String(z.n_ogr) : YOK) : ""}
+    </dl></div></div>`;
+}
+function sayfaIsiCiz(id, z) {
+  const c = document.getElementById(id);
+  if (c) cizMateryal(c, { grid: duzIsi(z?.isi), bosYazi: "sayfa (pencere)" });
+}
+function hseKart(h, kapsam) {
+  if (!h) return `<div class="card"><h3>${ip("HSEmotion", ACK_YENI.hse)}</h3><p>${YOK} <span class="muted small">— ${esc(kapsam)}: HSEmotion ölçümü yok.</span></p></div>`;
+  const sira = Object.keys(h.sayi).sort((a, b) => h.sayi[b] - h.sayi[a] || a.localeCompare(b));
+  return `<div class="card"><h3>${ip("HSEmotion", ACK_YENI.hse)} <span class="muted small">— ${esc(kapsam)}</span></h3>
+    <dl class="ozet ozet-gen">
+      ${satir(ip("Ölçüm", "HSEmotion sonucu olan 2 sn örnek; öğr. = ölçümü olan öğrenci."), `${h.n} örnek${nTag(h.n_ogr, "öğr.")}`)}
+      ${satir(ip("En sık sınıf", "Örneklerde en sık en olası sınıf."), h.baskin ? esc(HSE_AD[h.baskin] || h.baskin) : YOK)}
+      ${satir(ip("Ort. valence", "Olumsuz (−1) → olumlu (+1); örnek ortalaması."), `${isaretli2(h.valence)}${nTag(h.n_va, "örnek")}`)}
+      ${satir(ip("Ort. arousal", "Sakin (−1) → uyarılmış (+1); örnek ortalaması."), `${isaretli2(h.arousal)}${nTag(h.n_va, "örnek")}`)}
+    </dl>
+    <div class="tbl" style="margin-top:10px"><table class="hseTbl"><tr>${thIp("Sınıf", "HSEmotion'ın en olası sınıfı.")}${thIp("Pay", "Bu sınıfın en olası olduğu örneklerin payı (%).")}${thIp("Örnek", "Örnek sayısı.")}</tr>
+      ${sira.map((k) => `<tr><td>${esc(HSE_AD[k] || k)}</td><td class="num">%${h.yuzde[k]}</td><td class="num">${h.sayi[k]}</td></tr>`).join("")}</table></div>
+    <div class="note">Pay yuvarlanmıştır (toplam %100 olmayabilir). Duygu şeridi (face-api ifadeleri) ayrı bir ölçümdür.</div></div>`;
+}
+function bakisDurumHtml(b) {
+  const eski = (k) => (k ? ` <span class="muted small">(${k} örnekte kayıt yok)</span>` : "");
+  if (!b || !b.n) return `<span class="yok">kayıt yok</span>${eski(b && b.kayitsiz)}`;
+  const sira = Object.keys(b.sayi).sort((x, y) => b.sayi[y] - b.sayi[x] || x.localeCompare(y));
+  return sira.map((k) => `${esc(BAKIS_DURUM_AD[k] || k)} %${b.yuzde[k]}`).join(" · ") + nTag(b.n, "örnek") + eski(b.kayitsiz);
+}
+// ders sayfası öğrenci tablosu: bakış verisi olmayan öğrencide en sık neden (aktif dışı); kayıt yoksa "kayıt yok"
+function bakisNeden(s) {
+  if (s.bakis_nokta > 0) return '<span class="muted small">bakış var</span>';
+  const b = s.bakis_durum;
+  if (!b || !b.n) return '<span class="yok">kayıt yok</span>';
+  if (!b.en_sik_neden) return `aktif${nTag(b.n, "örnek")}`;
+  const k = b.en_sik_neden;
+  return `${esc(BAKIS_DURUM_AD[k] || k)} %${b.yuzde[k]}${nTag(b.n, "örnek")}`;
+}
+const NASIL_AD = { el: "el işaretiyle", tik: "tıklayarak", bas: "baş hareketiyle" };
+function etkilesimKart(E, ogrenciler, ad, rel) {
+  const S = E.sorular, D = E.dikkat, T = E.tepki;
+  const sorular = S.length ? `<div class="tbl"><table id="pollTbl"><tr>${thIp("Zaman", ACK.zamanRel + " Sorunun gönderildiği an.")}${thIp("Soru", "Öğretmenin evet/hayır sorusu.")}
+      ${thIp("Evet", "Öğrenci başına son cevap (öğrenci cevabını değiştirebilir).")}${thIp("Hayır", "Öğrenci başına son cevap.")}
+      ${thIp("Baş hareketiyle", "Son cevabı baş hareketiyle (evet: aşağı-yukarı, hayır: sağa-sola) verilen: evet / hayır.")}${thIp("Tıklamayla", "Son cevabı düğmeyle verilen: evet / hayır.")}
+      ${thIp("Cevap kaydı", "Bütün cevap olayları (değiştirilen cevaplar dahil).")}</tr>
+    ${S.map((p) => `<tr><td class="num" data-v="${p.t ?? ""}">${p.t == null ? YOK : rel(p.t)}</td><td>${p.text == null ? '<span class="yok">soru kaydı yok</span>' : esc(p.text)}</td>
+      <td class="num">${p.evet}</td><td class="num">${p.hayir}</td><td class="num">${p.bas.evet} / ${p.bas.hayir}</td><td class="num">${p.tik.evet} / ${p.tik.hayir}</td><td class="num">${p.cevap_olay}</td></tr>`).join("")}
+    </table></div>` : `<p>${YOK} <span class="muted small">— bu derste evet/hayır sorusu yok.</span></p>`;
+  const dikkat = D.gonderim || D.kayit ? `<dl class="ozet ozet-gen">
+      ${satir(ip("Gönderim", "Öğretmenin sınıfa gönderdiği dikkat yoklaması sayısı."), String(D.gonderim))}
+      ${satir(ip("Cevap oranı", "Öğrencilerden gelen yoklama kayıtlarında (cevapsız = 20 sn içinde cevap yok, dahil) evet/hayır cevabının payı; n = kayıt. Kayıt göndermeyen (çevrimdışı) öğrenci sayılmaz."), ol(D.cevap_pct, D.kayit, pctF, "kayıt"))}
+      ${satir(ip("Evet oranı", "Cevaplananlar içinde “evet, dersteydi” payı; n = cevap."), ol(D.evet_pct, D.evet + D.hayir, pctF, "cevap"))}
+      ${satir(ip("Ort. cevap süresi", "Cevaplanan yoklamalarda sorudan cevaba geçen süre."), D.ort_ms == null ? YOK : fix1(D.ort_ms / 1000) + " sn")}
+    </dl>` : `<p>${YOK} <span class="muted small">— bu derste dikkat yoklaması yok.</span></p>`;
+  const tepki = T.n ? `<p>${Object.entries(T.sayi).sort((a, b) => b[1] - a[1]).map(([e, n]) => `${esc(e)} ${esc(TEPKI_ANLAM[e] || "")} <b>${n}</b>`).join(" · ")}
+      <br><span class="muted small">${Object.entries(T.nasil).map(([h, n]) => `${esc(NASIL_AD[h] || h)} ${n}`).join(" · ") || "nasıl gönderildiği kayıtlı değil"}</span></p>`
+    : `<p>${YOK} <span class="muted small">— bu derste tepki yok.</span></p>`;
+  const sat = ogrenciler.map((s) => { const o = E.ogrenci[s.sid] || {}; const n = (k) => o[k] || 0;
+    return `<tr><td><b>${esc(ad(s.sid))}</b></td><td class="num">${n("yardim")}</td><td class="num">${n("yardim_goruldu")}</td><td class="num">${n("uygunsuz")}</td>
+      <td class="num">${n("poll_answer")}</td><td class="num">${n("dikkat_cevap")}</td><td class="num">${n("reaction")}</td></tr>`; }).join("");
+  return `<div class="card"><h3>Etkileşimler</h3>
+    <h4>Evet/hayır soruları</h4>${sorular}
+    <h4>Dikkat yoklaması</h4>${dikkat}
+    <h4>Tepkiler</h4>${tepki}
+    <h4>Öğrenci başına</h4>${ogrenciler.length ? `<div class="tbl"><table id="etkOgrTbl"><tr>${thIp("Öğrenci", "Öğrencinin adı (“Adları gizle” açıksa kod).")}
+      ${thIp("Yardım işareti", "Kamerada algılanan yardım işareti (otomatik algılama, yanlış olabilir).")}${thIp("Öğretmen gördü", "Öğretmenin yardım işaretine “Gördüm” demesi.")}
+      ${thIp("Uygunsuz el hareketi", "Kamerada algılanan uygunsuz el hareketi (otomatik algılama, yanlış olabilir); olay sayısı.")}
+      ${thIp("Evet/hayır cevabı", "Cevap olayı sayısı (değiştirilen cevaplar dahil).")}${thIp("Dikkat yoklaması", "Yoklama kaydı sayısı (cevapsız dahil).")}${thIp("Tepki", "Gönderilen tepki sayısı.")}</tr>
+      ${sat}</table></div>` : `<p>${YOK}</p>`}
+    <div class="note">Olay kaydından (14.12'den önceki derslerde bu etkileşimler yoktu; oralarda 0 = kayıt yok). Yardım işareti ve uygunsuz el hareketi öğretmen panelindeki öğrenci ayrıntısında gösterilmez; burada araştırmacı için öğrenci adıyla.</div></div>`;
+}
+
 // ---------------------------------------------------------------- görünüm 2: ders
 let _esik = null;
 async function viewDers([code], live) {
@@ -665,7 +776,8 @@ async function viewDers([code], live) {
         ${thIp("Materyale bakma", "Öğrencinin ham örneklerinden (CSV ham): kalibreli ve bölge payı dolu örneklerde materyal bölgesi payının ortalaması (%); n = örnek.")}
         ${thIp("✋", "Öğrencinin el kaldırma sayısı (olay kaydı, yalnız kaldırma).")}${thIp("Sohbet", "Öğrencinin gönderdiği sohbet mesajı sayısı.")}
         ${thIp("KVKK onayı", ACK.onay)}${thIp("Bakış testi", ACK.bakisTesti)}${thIp("GazeLab doğruluğu", ACK.gl)}
-        ${thIp("Aktarılan model", ACK.model)}${thIp("Cihaz", "Öğrencinin son kurulum kaydından cihaz özeti: tarayıcı, işletim sistemi, çekirdek, RAM, GPU, kamera.")}</tr>
+        ${thIp("Aktarılan model", ACK.model)}${thIp("Cihaz", "Öğrencinin son kurulum kaydından cihaz özeti: tarayıcı, işletim sistemi, çekirdek, RAM, GPU, kamera.")}
+        ${thIp("Bakış yok: en sık neden", ACK_YENI.bakisDurum + " Yalnız hiç bakış noktası olmayan öğrencide: “aktif” dışındaki en sık durum ve payı.")}</tr>
       ${d.ogrenciler.map((s) => { const k = s.kalite; return `<tr class="click" data-sid="${esc(s.sid)}">
         <td><b>${esc(ad(s.sid))}</b></td><td>${s.participant_code ? esc(s.participant_code) : '<span class="muted small">kodsuz</span>'}</td>
         <td>${kaliteRozet(k.not)}</td>
@@ -678,15 +790,19 @@ async function viewDers([code], live) {
         <td class="num" data-bakma="${esc(s.sid)}"><span class="muted small">hesaplanıyor…</span></td>
         <td class="num">${el[s.sid] || 0}</td><td class="num">${sohbet[s.sid] || 0}</td>
         <td class="num">${onayHtml(s.onay)}</td><td>${bakisHtml(s.bakis)}</td><td class="num">${glHtml(s.bakis)}</td>
-        <td>${s.bakis && s.bakis.model ? esc(s.bakis.model) : YOK}</td><td>${cihazHtml(s.cihaz)}</td></tr>`; }).join("")}
+        <td>${s.bakis && s.bakis.model ? esc(s.bakis.model) : YOK}</td><td>${cihazHtml(s.cihaz)}</td><td>${bakisNeden(s)}</td></tr>`; }).join("")}
     </table></div>
     ${d.ogrenciler.length ? "" : '<div class="muted" style="padding:10px 4px">Bu derse kayıtlı (demo olmayan) öğrenci yok.</div>'}
-    <div class="note">${esikNotu(esik)}</div></div>`;
+    <div class="note">${esikNotu(esik)}</div></div>
+    ${sayfaIsiKart(d.sayfa_isi, "sayfaIsi", "Dersin bütün öğrencileri, bütün ders (materyal ekranda olsun olmasın).", true)}
+    ${hseKart(d.hse, "sınıf geneli")}
+    ${etkilesimKart(d.etkilesim, d.ogrenciler, ad, (t) => mmss(t - L.created))}`;
   $("#dCsvHam").onclick = () => csvIndir("ham", L.code).catch((e) => { if (!(e instanceof Yetkisiz)) toast(e.message); });
 
   const tl = $("#tl");
   const ciz = () => {
     cizZaman(tl, d);
+    sayfaIsiCiz("sayfaIsi", d.sayfa_isi);
     d.materyaller.forEach((m) => gorselYukle(L.code, m).then((img) => {
       const c = APP.querySelector(`canvas[data-isi="${m.id}"]`);
       if (c && live()) cizMateryal(c, { grid: duzIsi(m.isi), img, kucuk: true });
@@ -698,6 +814,8 @@ async function viewDers([code], live) {
   APP.querySelectorAll("tr[data-sid]").forEach((tr) => (tr.onclick = () => (location.hash = `#ogrenci/${enc(L.code)}/${enc(tr.dataset.sid)}`)));
   tabloDuzen(APP.querySelector("#matTbl"), "ders_mat");
   tabloDuzen(APP.querySelector("#ogrTbl"), "ders_ogr");
+  tabloDuzen(APP.querySelector("#pollTbl"), "ders_poll");
+  tabloDuzen(APP.querySelector("#etkOgrTbl"), "ders_etk");
 
   // ham örneklerden ek ölçüler (öğrenci materyale bakma %, materyal fiksasyonları): sayfa açıldıktan sonra
   const hata = (sel) => APP.querySelectorAll(sel).forEach((c) => (c.innerHTML = '<span class="yok">hesaplanamadı</span>'));
@@ -883,6 +1001,7 @@ function sekmeKalite(el, G, esik) {
       ${satir(ip("Son kalibrasyon hatası", ACK.kalHata), val(K.kal_hata, (v) => Math.round(v) + " px"))}
       ${satir(ip("Kalibrasyon sayısı", "Bu derste ders sayfasından kaydedilen kalibrasyon raporu sayısı (aşağıdaki tablo)."), String(kalRows.length))}
       ${satir(ip("Fiksasyon / sıçrama (yaklaşık)", "Ders karelerindeki bakış tahmininden. Fiksasyon: bakış en az 200 ms boyunca 150 px'lik kutuda kaldı (I-DT). Sıçrama: art arda iki fiksasyon arası geçiş; px = merkezler arası uzaklığın medyanı. Bakış tahmini ~6-12 kare/sn ve hatası ~100 px olduğu için gerçek sakkadlar ölçülemez; değerler karşılaştırma içindir."), bakisOlayHtml(o.bakis_olay))}
+      ${satir(ip("Bakış durumu (bakış neden gelmiyor)", ACK_YENI.bakisDurum), bakisDurumHtml(o.bakis_durum))}
       ${satir(ip("Baş uyarıları", "Yüz görülen ders örneklerinden (sekme görünürken). Alan dışı: baş, kalibrasyonda öğrenilen ekran alanının dışına taşıyor (09.12'den önceki derslerde kaydedilmez). Sapma: kalibrasyondaki baş duruşuna göre mutlak farkın medyanı; yaw/pitch derece, uzaklık cm."), basHtml(o.bas))}
     </dl>
     <div class="note">${esikNotu(esik)}${K.kal_hata == null && K.not === "iyi" ? " <b>Bu öğrencide kalibrasyon hatası kaydı yok; “iyi” notu hata koşuluna bakılmadan verildi.</b>" : ""}
@@ -914,9 +1033,9 @@ const KAL_SUTUN = [
 ];
 
 // --- veri grafiği
-const GR_PANEL = [["xy", 130], ["hiz", 80], ["fs", 16], ["mat", 16], ["att", 100], ["emo", 14]];
+const GR_PANEL = [["xy", 130], ["hiz", 80], ["fs", 16], ["mat", 16], ["att", 100], ["emo", 14], ["va", 70]];   // .og yüksekliği (admin.html) panellerle birlikte
 const GR_PAD = { l: 100, r: 12, t: 8, b: 22 }, GR_ARA = 10;
-const GR_RENK = { x: "#0f9d8a", y: "#a855f7", hiz: "#3b4252", fix: "#1f9d55", sac: "#d64545" };
+const GR_RENK = { x: "#0f9d8a", y: "#a855f7", hiz: "#3b4252", fix: "#1f9d55", sac: "#d64545", val: "#e8790c", aro: "#2f6fdb" };
 function grafikVeri(G) {
   const { o, I } = G;
   const ts = o.ornekler.map((r) => r[0]);
@@ -1003,6 +1122,14 @@ function cizGrafik(canvas, G, V, sel) {
     if (!r[3]) continue;
     ctx.fillStyle = EMO[r[3]] ? cssVar(EMO[r[3]].color) : "#999"; ctx.fillRect(X(r[0] - 2), b.y, Math.max(1, X(r[0]) - X(r[0] - 2)), b.h);
   }
+  // 14.12: HSEmotion valence / arousal (−1…1), yalnız ölçüm olan örnekler
+  b = kutu.va; const bh = b, Yh = (v) => bh.y + bh.h * (1 - (Math.min(1, Math.max(-1, v)) + 1) / 2);
+  ctx.strokeStyle = border; ctx.lineWidth = 1;
+  for (const v of [-1, 0, 1]) { const yy = Yh(v); ctx.beginPath(); ctx.moveTo(P.l, yy); ctx.lineTo(w - P.r, yy); ctx.stroke(); sag(String(v), yy + 4); }
+  yaz("Valence", 4, b.y + 12, GR_RENK.val); yaz("Arousal", 4, b.y + 25, GR_RENK.aro); yaz("(HSE)", 4, b.y + 38);
+  const hz = o.hse_zaman || [];
+  if (hz.length) for (const [i, c] of [[1, GR_RENK.val], [2, GR_RENK.aro]]) cizgi(hz.filter((r) => r[i] != null).map((r) => [r[0] - 1, r[i]]), Yh, 4.5, c, 1.6);
+  else yok("va", "veri yok — HSEmotion ölçümü yok");
   // zaman ekseni
   const yb = y - GR_ARA;
   for (let i = 0; i <= 6; i++) {
@@ -1027,7 +1154,8 @@ function sekmeGrafik(el, G, _e, live) {
         <span style="--c:${GR_RENK.hiz}">Hız (tahmin)</span><span style="--c:${GR_RENK.fix}">Fiksasyon</span><span style="--c:${GR_RENK.sac}">Sakkad</span>
         ${Object.values(KIND).map((k) => `<span style="--c:${k.color}">${k.label}</span>`).join("")}</div></div>
     <canvas id="og" class="og"></canvas>
-    <div class="legend" style="margin-top:6px">Duygu: ${Object.values(EMO).map((e) => `<span style="--c:${e.color}">${e.label}</span>`).join("")}</div>
+    <div class="legend" style="margin-top:6px">Duygu: ${Object.values(EMO).map((e) => `<span style="--c:${e.color}">${e.label}</span>`).join("")}
+      · HSEmotion: <span style="--c:${GR_RENK.val}">Valence</span><span style="--c:${GR_RENK.aro}">Arousal</span></div>
     <form class="secim" id="secF"><span class="muted small">Zaman aralığı (ders başından dk:sn; grafikte sürükleyerek de seçilir)</span>
       <label>Başlangıç <input id="sA" size="6" placeholder="0:00"></label><label>Bitiş <input id="sB" size="6" placeholder="0:00"></label>
       <button class="btn sm primary">Uygula</button><button class="btn sm" type="button" id="sTum">Tümü</button><span class="error" id="sErr"></span></form>
@@ -1036,7 +1164,8 @@ function sekmeGrafik(el, G, _e, live) {
       I-VT (GL.ivt: ${GL.IVT_DEFAULTS.velThr}°/s, ${GL.IVT_DEFAULTS.minFix}–${GL.IVT_DEFAULTS.maxFix} ms), piksel = pencere oranı × kurulumdaki pencere boyutu,
       derece = piksel × ${GL.DEG_PER_PX} (varsayım) → <b>tahmin</b>; hız ekseninin üstü kırpılı (${V.vmax}°/s).
       ${FIKS_PARCA} Aralık özeti: fiksasyon/sakkad başlangıcı aralıktaysa tüm süresi sayılır.
-      ${I && !I.sac ? `Sakkad ölçülemez: örnekleme ~${I.sacHz ? Math.round(I.sacHz) : "?"} Hz; I-VT sakkad koşulu (≤${GL.IVT_DEFAULTS.maxSacc} ms) için ≥~${fix1(2000 / GL.IVT_DEFAULTS.maxSacc)} Hz gerekir.` : ""} Materyal şeridi: öğretmenin “şimdi bu” kayıtları. Dikkat/enerji/duygu: 2 sn örnekler.</div></div>`;
+      ${I && !I.sac ? `Sakkad ölçülemez: örnekleme ~${I.sacHz ? Math.round(I.sacHz) : "?"} Hz; I-VT sakkad koşulu (≤${GL.IVT_DEFAULTS.maxSacc} ms) için ≥~${fix1(2000 / GL.IVT_DEFAULTS.maxSacc)} Hz gerekir.` : ""} Materyal şeridi: öğretmenin “şimdi bu” kayıtları. Dikkat/enerji/duygu: 2 sn örnekler. Valence/arousal: HSEmotion ölçümü olan 2 sn örnekler (−1…1, tahmin).</div></div>
+    ${hseKart(o.hse, "bu öğrenci, bütün ders")}`;
   const cv = $("#og");
   const sacYok = () => `<span class="yok">ölçülemez</span> <span class="muted small">— örnekleme ~${I.sacHz ? Math.round(I.sacHz) : "?"} Hz; I-VT sakkad koşulu (≤${GL.IVT_DEFAULTS.maxSacc} ms) için ≥~${fix1(2000 / GL.IVT_DEFAULTS.maxSacc)} Hz gerekir</span>`;
   let sel = null;
@@ -1063,6 +1192,8 @@ function sekmeGrafik(el, G, _e, live) {
       satir(ip("Ort. dikkat", ACK.dikkat), ol(ortalama(orn.map((r) => r[1])), orn.filter((r) => r[1] != null).length, fix1, "örnek")) +
       satir(ip("Ort. enerji", ACK.enerji), ol(ortalama(orn.map((r) => r[2])), orn.filter((r) => r[2] != null).length, fix1, "örnek")) +
       satir(ip("Baskın duygu", ACK.duygu), `${emoS(baskin(orn.map((r) => r[3])))}${nTag(orn.filter((r) => r[3]).length, "örnek")}`) +
+      satir(ip("Ort. valence / arousal (HSE)", ACK_YENI.hse), (() => { const h = (o.hse_zaman || []).filter((r) => r[0] >= a && r[0] <= b);
+        return h.length ? `${isaretli2(ortalama(h.map((r) => r[1])))} / ${isaretli2(ortalama(h.map((r) => r[2])))}${nTag(h.length, "örnek")}` : YOK; })()) +
       (I || !o.bakis.length ? "" : satir("Not", '<span class="yok">pencere boyutu kaydı yok: fiksasyon hesaplanamadı</span>'));
   };
   ciz(); ozet(); onResize = ciz;
@@ -1094,15 +1225,18 @@ function sekmeGrafik(el, G, _e, live) {
 }
 
 function sekmeIsi(el, G, _e, live) {
-  const { L, mine } = G, mats = [...G.mats.values()];
-  if (!mats.length) { el.innerHTML = `<div class="card">${YOK} <span class="muted small">— bu derste materyal yok.</span></div>`; return; }
+  const { L, mine, o } = G, mats = [...G.mats.values()];
+  // 14.12: materyalden bağımsız sayfa ısısı (materyal yoksa da görünür)
+  const sayfa = sayfaIsiKart(o.sayfa_isi, "oSayfa", "Bu öğrencinin bütün ders boyunca (materyal ekranda olsun olmasın) iyi kalibreli bakış noktaları.", false);
+  const sayfaCiz = () => sayfaIsiCiz("oSayfa", o.sayfa_isi);
+  if (!mats.length) { el.innerHTML = `<div class="card">${YOK} <span class="muted small">— bu derste materyal yok (materyal ısısı yok).</span></div>` + sayfa; sayfaCiz(); onResize = sayfaCiz; return; }
   const sayi = (id) => mine.filter((r) => r.mid === id).length;
   if (!G.mats.has(OGR.mid)) OGR.mid = (mats.find((m) => sayi(m.id)) || mats[0]).id;
   el.innerHTML = `<div class="mat-grid"><div class="card">
       <div class="opts"><label>Materyal <select id="oMat">${mats.map((m) => `<option value="${m.id}">${esc(kindOf(m.kind).label + ": " + m.name)} (${sayi(m.id)} örnek)</option>`).join("")}</select></label>
         <span><label><input type="radio" name="omod" value="isi"> Isı haritası</label><label><input type="radio" name="omod" value="sis"> Sis</label></span></div>
       <canvas id="oBig" class="big"></canvas><div class="note" id="oNot"></div></div>
-    <div class="card"><h3>Özet</h3><dl class="ozet" id="oOz"></dl></div></div>`;
+    <div class="card"><h3>Özet</h3><dl class="ozet" id="oOz"></dl></div></div>${sayfa}`;
   $("#oMat").value = OGR.mid;
   APP.querySelector(`input[name=omod][value=${OGR.mod}]`).checked = true;
   const ciz = async () => {
@@ -1117,7 +1251,8 @@ function sekmeIsi(el, G, _e, live) {
     $("#oNot").textContent = (rs.length && !kal.length ? "Bu materyalde öğrencinin iyi kalibreli örneği yok: bakış verisi yok. " : !rs.length ? "Öğrencinin bu materyal sırasında örneği yok. " : "") +
       "Yalnız iyi kalibreli örneklerin materyal üzerindeki noktaları; noktalar görselin içerik alanına eşlenir.";
   };
-  ciz(); onResize = ciz;
+  const hepsi = () => { ciz(); sayfaCiz(); };
+  hepsi(); onResize = hepsi;
   $("#oMat").onchange = (e) => { OGR.mid = +e.target.value; ciz(); };
   APP.querySelectorAll("input[name=omod]").forEach((r) => (r.onchange = () => { OGR.mod = r.value; ciz(); }));
 }
@@ -1831,7 +1966,7 @@ function karma() {
   return ROUTES[r] ? { r, p } : { r: "dersler", p: [] };
 }
 
-const GENIS = new Set(["dersler", "ders", "ogrenci", "cihazlar", "kalibrasyon", "derin"]);
+const GENIS = new Set(["dersler", "ders", "ogrenci", "cihazlar", "kalibrasyon", "derin", "materyal", "karsilastirma", "katilimcilar", "ogretmenler", "ekranlar"]);
 async function route() {
   if (!KEY) return askKey();
   const { r, p } = karma(), R = ROUTES[r];

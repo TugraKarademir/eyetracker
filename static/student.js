@@ -319,7 +319,7 @@ function soruAc(p) {
   if (!p?.id) return;
   soruKapat();
   const el = document.createElement("div");
-  Object.assign(el.style, { position: "fixed", top: "16px", left: "50%", transform: "translateX(-50%)", zIndex: "60", maxWidth: "min(520px, 92vw)",
+  Object.assign(el.style, { position: "fixed", top: "16px", left: "50%", transform: "translateX(-50%)", zIndex: "60", width: "max-content", maxWidth: "min(520px, 92vw)", maxHeight: "80vh", overflowY: "auto",
     background: "#1c2633", border: "1px solid #facc15", borderRadius: "12px", padding: "12px 16px", boxShadow: "0 8px 30px #0008", textAlign: "center" });
   const basVar = !!(window.BasHareketi && gaze);
   el.innerHTML = `<div style="font-weight:600;font-size:17px">❔ ${esc(p.text)}</div>`
@@ -389,7 +389,7 @@ const ev = (body) => api("/api/event", { code: CODE, sid: SID, ...body }).catch(
 // Bağlantı göstergesi: çevrimdışıyken üstte sabit uyarı (ders verisi tarayıcıda bekler, bağlantı gelince gönderilir)
 (() => {
   const b = document.createElement("div");
-  Object.assign(b.style, { position: "fixed", bottom: "12px", left: "50%", transform: "translateX(-50%)", zIndex: "70", display: "none",
+  Object.assign(b.style, { position: "fixed", bottom: "12px", left: "50%", transform: "translateX(-50%)", zIndex: "70", display: "none", width: "max-content", maxWidth: "calc(100vw - 24px)", textAlign: "center", boxSizing: "border-box",
     background: "#7f1d1d", color: "#fff", padding: "6px 14px", borderRadius: "10px", font: "14px system-ui", boxShadow: "0 4px 16px #0008" });
   b.textContent = "📡 İnternet bağlantısı koptu. Ders verisi bekletiliyor, bağlantı gelince gönderilecek.";
   document.body.append(b);
@@ -559,7 +559,7 @@ function dikkatSoruSor() {
   const k = DIKKAT_SORU.kart = document.createElement("div");
   k.id = "dikkatSoru"; k.setAttribute("role", "dialog"); k.setAttribute("aria-label", "Kısa soru");
   // 14.12 (kullanıcı isteği): sağ altta fark edilmiyordu; ekranın ortasında, daha büyük
-  k.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:60;background:var(--card,#1b222c);color:inherit;border:2px solid #f59e0b;border-radius:14px;padding:20px 24px;box-shadow:0 8px 40px #000a;max-width:420px;font-size:19px;text-align:center";
+  k.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:60;background:var(--card,#1b222c);color:inherit;border:2px solid #f59e0b;border-radius:14px;padding:20px 24px;box-shadow:0 8px 40px #000a;width:max-content;max-width:min(420px,92vw);max-height:90vh;overflow:auto;box-sizing:border-box;font-size:19px;text-align:center";
   k.innerHTML = `<div style="margin-bottom:8px">Kısa soru: <b>az önce aklınız dersteydi mi?</b></div>
     <div style="display:flex;gap:12px;justify-content:center"><button type="button" class="btn" data-c="evet">Evet</button><button type="button" class="btn" data-c="hayir">Hayır</button></div>`;
   const bitir = (cevap) => {

@@ -3,6 +3,7 @@ import bakis_olay
 import csv
 import io
 import json
+import math
 import re
 import os
 import sqlite3
@@ -537,6 +538,178 @@ def cihazlar(con, test_dir=None):
     return out
 
 
+# ---- 14.12: genel (sayfa) bakış ısısı, HSEmotion, bakışın neden gelmediği, etkileşim özeti. Ölçüm yoksa None / "kayıt yok".
+def _hamv(r):
+    """Örnek satırının ham alanı (eski veritabanında sütun yoksa None)."""
+    return r["ham"] if "ham" in r.keys() else None
+
+
+def _ham_dict(h):
+    h = _j(h) if isinstance(h, str) else h
+    return h if isinstance(h, dict) else {}
+
+
+def sayfa_isi(rows):
+    """İyi kalibreli örneklerin sayfa izi (samples.gaze: [[ms, x, y]], x/y sayfa oranı) noktalarından 18×32 ızgara (0–1).
+    Sayfa içi: 0≤x<1 ve 0≤y<1; dışındakiler ızgaraya girmez, ayrıca sayılır. Örneğe ait olmayan eski noktalar
+    (BAKIS_ESKI_MS) atlanır. Hiç nokta yoksa None."""
+    g = [[0] * _SUTUN for _ in range(_SATIR)]
+    ic = dis = 0
+    sidler = set()
+    for r in rows:
+        if r["gaze_cal"] != 1:
+            continue
+        for p in _j(r["gaze"], []) or []:
+            try:
+                if p[0] < BAKIS_ESKI_MS:
+                    continue
+                x, y = float(p[1]), float(p[2])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if not (math.isfinite(x) and math.isfinite(y)):
+                continue
+            sidler.add(r["sid"])
+            if 0 <= x < 1 and 0 <= y < 1:
+                g[int(y * _SATIR)][int(x * _SUTUN)] += 1
+                ic += 1
+            else:
+                dis += 1
+    if not ic + dis:
+        return None
+    m = max(max(s) for s in g)
+    return {"isi": [[c / m for c in s] for s in g] if m else None, "nokta": ic, "disari": dis,
+            "disari_pct": _pct(dis, ic + dis), "n_ogr": len(sidler)}
+
+
+HSE_SINIF = ("Anger", "Contempt", "Disgust", "Fear", "Happiness", "Neutral", "Sadness", "Surprise")
+
+
+def _hse(h):
+    x = _ham_dict(h).get("hse")
+    return x if isinstance(x, dict) and x.get("top") in HSE_SINIF else None
+
+
+def hse_ozet(satirlar):
+    """satirlar: (sid, ham) çiftleri. HSEmotion (ham.hse) en olası sınıf dağılımı (% örnek) ve ortalama valence/arousal.
+    Ölçüm yoksa None."""
+    sayi, v, a, sidler = {}, [], [], set()
+    for sid, ham in satirlar:
+        x = _hse(ham)
+        if not x:
+            continue
+        sayi[x["top"]] = sayi.get(x["top"], 0) + 1
+        sidler.add(sid)
+        if _say(x.get("valence")) is not None:
+            v.append(x["valence"])
+        if _say(x.get("arousal")) is not None:
+            a.append(x["arousal"])
+    n = sum(sayi.values())
+    if not n:
+        return None
+    return {"n": n, "n_ogr": len(sidler), "sayi": sayi, "yuzde": {k: _pct(c, n) for k, c in sayi.items()},
+            "baskin": _en_cok(sayi), "valence": _yuv(_ort(v), 2), "arousal": _yuv(_ort(a), 2), "n_va": min(len(v), len(a))}
+
+
+def hse_zaman(rows):
+    """Öğrencinin örneklerinden [t, valence, arousal] (yalnız HSE ölçümü olan örnekler; eksik değer None)."""
+    out = []
+    for r in rows:
+        x = _hse(r["ham"])
+        if x:
+            out.append([r["t"], _say(x.get("valence")), _say(x.get("arousal"))])
+    return out
+
+
+BAKIS_DURUM_AD = {"model_yok": "kalibrasyon yok", "ekran_degisti": "ekran değişti", "takip_yok": "bakış takibi başlamadı",
+                  "kaba": "kalibrasyon zayıf", "pencere_kucuk": "pencere çok küçük",
+                  "yer_olculmedi": "sayfanın ekrandaki yeri ölçülmedi", "aktif": "aktif"}
+
+
+def bakis_durum_ozet(hamlar):
+    """ham.bakisDurum (14.12'den itibaren kaydedilir) dağılımı. kayitsiz: alanı olmayan örnek (eski kayıt; tahmin edilmez).
+    en_sik_neden: "aktif" dışındaki en sık durum (yoksa None)."""
+    sayi, kayitsiz = {}, 0
+    for h in hamlar:
+        d = _ham_dict(h).get("bakisDurum")
+        if d in BAKIS_DURUM_AD:
+            sayi[d] = sayi.get(d, 0) + 1
+        else:
+            kayitsiz += 1
+    n = sum(sayi.values())
+    return {"n": n, "kayitsiz": kayitsiz, "sayi": sayi, "yuzde": {k: _pct(c, n) for k, c in sayi.items()},
+            "en_sik_neden": _en_cok({k: c for k, c in sayi.items() if k != "aktif"})}
+
+
+def _dict(v):
+    return v if isinstance(v, dict) else {}
+
+
+def etkilesim_ozet(olaylar):
+    """Ders olaylarından (_olaylar) etkileşim özeti: evet/hayır soruları (öğrenci başına son cevap sayılır; öğrenci cevabını
+    değiştirebilir), dikkat yoklaması, tepkiler ve öğrenci başına yardım işareti / uygunsuz el hareketi sayıları."""
+    sorular, son = {}, {}
+    dik = {"gonderim": 0, "kayit": 0, "evet": 0, "hayir": 0, "cevapsiz": 0}
+    ms = []
+    tepki = {"n": 0, "sayi": {}, "nasil": {}}
+    ogr = {}
+
+    def soru(pid):
+        if pid not in sorular:
+            sorular[pid] = {"id": pid, "t": None, "text": None, "sure": None}
+        return sorular[pid]
+
+    def ekle(sid, k):
+        if sid is not None:
+            o = ogr.setdefault(sid, {"yardim": 0, "yardim_goruldu": 0, "uygunsuz": 0, "poll_answer": 0,
+                                     "dikkat_cevap": 0, "reaction": 0})
+            o[k] += 1
+
+    for e in olaylar:
+        k, d, sid = e["kind"], _dict(e["data"]), e["sid"]
+        if k == "poll":
+            s = soru(d.get("id"))
+            s.update(t=e["t"], text=d.get("text"), sure=d.get("sure"))
+        elif k == "poll_answer":
+            soru(d.get("id"))
+            son[(d.get("id"), sid)] = (d.get("answer"), d.get("how"))
+            ekle(sid, k)
+        elif k == "dikkat_soru":
+            dik["gonderim"] += 1
+        elif k == "dikkat_cevap":
+            dik["kayit"] += 1
+            c = d.get("cevap")
+            dik[c if c in ("evet", "hayir") else "cevapsiz"] += 1
+            if c in ("evet", "hayir") and _say(d.get("ms")) is not None:
+                ms.append(d["ms"])
+            ekle(sid, k)
+        elif k == "reaction":
+            tepki["n"] += 1
+            em = str(d.get("emoji")) if d.get("emoji") is not None else "?"
+            tepki["sayi"][em] = tepki["sayi"].get(em, 0) + 1
+            if d.get("how"):
+                h = str(d["how"])
+                tepki["nasil"][h] = tepki["nasil"].get(h, 0) + 1
+            ekle(sid, k)
+        elif k in ("yardim", "yardim_goruldu", "uygunsuz"):
+            ekle(sid, k)
+    for s in sorular.values():
+        s.update({"evet": 0, "hayir": 0, "bas": {"evet": 0, "hayir": 0}, "tik": {"evet": 0, "hayir": 0}, "cevap_olay": 0})
+    for (pid, _sid), (c, h) in son.items():
+        s = sorular[pid]
+        if c in ("evet", "hayir"):
+            s[c] += 1
+            if h in ("bas", "tik"):
+                s[h][c] += 1
+    for e in olaylar:
+        if e["kind"] == "poll_answer":
+            sorular[_dict(e["data"]).get("id")]["cevap_olay"] += 1
+    cevapli = dik["evet"] + dik["hayir"]
+    dik.update(cevap_pct=_pct(cevapli, dik["kayit"]), evet_pct=_pct(dik["evet"], cevapli),
+               ort_ms=round(_ort(ms)) if ms else None)
+    sira = sorted(sorular.values(), key=lambda s: (s["t"] is None, s["t"] or 0))
+    return {"sorular": sira, "dikkat": dik, "tepki": tepki, "ogrenci": ogr}
+
+
 def ders(con, code, test_dir=None):
     d = _sorgu(con, "SELECT * FROM lessons WHERE code=?", code)
     if not d:
@@ -587,15 +760,22 @@ def ders(con, code, test_dir=None):
                     "ort_dikkat": o["ort_dikkat"], "ort_enerji": o["ort_enerji"],
                     "baskin_duygu": o["baskin_duygu"], "n_ornek": o["n_ornek"],
                     "kalite": kl, "onay": _onay(s), "bakis": _bakis_ozet(bks.get(s["sid"], [])),
-                    "cihaz": None, "cihazDetay": None})
+                    "cihaz": None, "cihazDetay": None,
+                    # 14.12: sayfa izi noktası (0 = bakış verisi yok) ve bakışın neden gelmediği (ham.bakisDurum)
+                    "bakis_nokta": (lambda z: z["nokta"] + z["disari"] if z else 0)(sayfa_isi(rs)),
+                    "bakis_durum": bakis_durum_ozet(_hamv(r) for r in rs)})
         ogr[-1]["cihaz"], ogr[-1]["cihazDetay"] = _ogr_cihaz(kurs.get(s["sid"]), bks.get(s["sid"], []), test_dir,
                                                              _ham_medyan([(g, h) for _, g, h in hs.get(s["sid"], [])]))
     spans = [dict(s) for s in _sorgu(
         con, "SELECT * FROM material_spans WHERE lesson_code=? ORDER BY t_start", code)]
+    olaylar = _olaylar(con, "SELECT * FROM events WHERE lesson_code=? ORDER BY t", code)
     return {"ders": d, "zaman": zaman, "spans": spans, "materyaller": mats,
             "ogrenciler": ogr,
-            "olaylar": _olaylar(
-                con, "SELECT * FROM events WHERE lesson_code=? ORDER BY t", code)}
+            "olaylar": olaylar,
+            # 14.12: materyalden bağımsız sayfa bakış ısısı, sınıf geneli HSEmotion, etkileşim özeti
+            "sayfa_isi": sayfa_isi(rows),
+            "hse": hse_ozet((r["sid"], _hamv(r)) for r in rows),
+            "etkilesim": etkilesim_ozet(olaylar)}
 
 
 # ---- 09.12: dosyadaki yeni veriler (koyu-beyaz karşılaştırması, kamera/ışık olayları). Yalnız kayıtta olan gösterilir; yoksa None.
@@ -750,6 +930,11 @@ def ogrenci(con, code, sid, test_dir=None):
             con, "SELECT * FROM events WHERE lesson_code=? AND sid=? ORDER BY t",
             code, sid),
         "isi": isi,
+        # 14.12: sayfa bakış ısısı, HSEmotion özeti ve zaman serisi, bakış durumu dağılımı
+        "sayfa_isi": sayfa_isi(rs),
+        "hse": hse_ozet((r["sid"], _hamv(r)) for r in rs),
+        "hse_zaman": hse_zaman({"t": r["t"], "ham": _hamv(r)} for r in rs),
+        "bakis_durum": bakis_durum_ozet(_hamv(r) for r in rs),
     }
 
 

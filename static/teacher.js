@@ -425,7 +425,7 @@ $("#pollForm").onsubmit = (e) => { e.preventDefault(); send({ type: "poll", text
 // "Gördüm": kayda yazılır, öğrenciye gizli onay gider ("✓ Ayarlarınız kaydedildi").
 const YARDIM = { acik: false, L: [] };
 const yardimKutu = document.createElement("div");
-Object.assign(yardimKutu.style, { position: "fixed", right: "16px", bottom: "16px", zIndex: "80", display: "none", maxWidth: "380px",
+Object.assign(yardimKutu.style, { position: "fixed", right: "16px", bottom: "16px", zIndex: "80", display: "none", maxWidth: "min(380px, 92vw)", maxHeight: "60vh", overflowY: "auto",
   background: "#1c2633", border: "1px solid #f59e0b", borderRadius: "12px", padding: "8px 12px", font: "14px system-ui", color: "#e5e7eb", boxShadow: "0 8px 30px #0008" });
 document.body.append(yardimKutu);
 const saatYaz = (t) => new Date(t * 1000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });

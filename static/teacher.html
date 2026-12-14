@@ -28,7 +28,9 @@
   .alert .tm { color: var(--muted); font-size: 11px; }
   .side .chat { height: 340px; }
   .reacts { display: flex; gap: 12px; font-size: 14px; flex-wrap: wrap; }
-  .live-card { display: grid; grid-template-columns: 360px 1fr; gap: 18px; align-items: center; }
+  .toast-wrap { right: auto; left: 16px; }   /* sağ alttaki "Özel uyarı" kutusuyla üst üste binmesin */
+  .kpi { min-width: 0; } .kpi .v { overflow-wrap: anywhere; }
+  .live-card { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 18px; align-items: center; }
   .live-video { position: relative; aspect-ratio: 16/9; background: #0b0d10; border-radius: 10px; overflow: hidden; }
   .live-video video { width: 100%; height: 100%; object-fit: contain; display: block; }
   .live-video video.mirror { transform: scaleX(-1); }
@@ -39,7 +41,7 @@
   .stu.speaking { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
   .stu .floor-btn { margin-top: 10px; width: 100%; }
   @media (max-width: 700px) { .live-card { grid-template-columns: 1fr; } }
-  .gaze-grid { display: grid; grid-template-columns: 1.7fr 1fr; gap: 18px; align-items: start; }
+  .gaze-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 18px; align-items: start; }
   .heat { width: 100%; aspect-ratio: 16/9; display: block; border-radius: 10px; }
   .stu .gz { font-size: 12px; color: var(--muted); margin-top: 8px; }
   @media (max-width: 760px) { .gaze-grid { grid-template-columns: 1fr; } }
@@ -138,7 +140,7 @@
           <canvas id="sayfaHeat" class="heat" style="margin-top:12px"></canvas>
           <div class="small muted" style="margin-top:6px">Genel ısı: öğrencilerin son ~10 saniyede <b>ders sayfasının tamamında</b> (materyal, sohbet, kamera, düğmeler) neresine baktığı.</div>
           <h4 style="margin:16px 0 6px">Ders boyunca (birikimli)</h4>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px">
             <div><canvas id="heatTop" class="heat"></canvas><div class="small muted">Materyal · dersin başından beri</div></div>
             <div><canvas id="sayfaHeatTop" class="heat"></canvas><div class="small muted">Genel (sayfa) · dersin başından beri</div></div>
           </div>

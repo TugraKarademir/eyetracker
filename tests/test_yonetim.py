@@ -585,3 +585,118 @@ class EskiBakisNoktasiTest(unittest.TestCase):
         ornek_ekle(con, "D1", "s1", 400, satir(gaze=[[-19752, .8, .1], [-1500, .5, .5], [-200, .4, .4]]))
         b = yonetim.ogrenci(con, "D1", "s1")["bakis"]
         self.assertEqual([p[0] for p in b], [398500, 399800])
+
+
+class YeniOzetlerTest(unittest.TestCase):
+    """14.12: genel (sayfa) bakış ısısı, HSEmotion özeti, bakış durumu (bakisDurum) ve etkileşim özeti."""
+
+    def _ders(self, materyal=False):
+        con = ac(":memory:")
+        ders_ekle(con, "D1", "Ders", "Konu", 100)
+        ogrenci_ekle(con, "D1", "s1", "Ali", None, 101, False)
+        ogrenci_ekle(con, "D1", "s2", "Veli", None, 101, False)
+        if materyal:
+            materyal_sec(con, "D1", materyal_ekle(con, "D1", "I", "insan"), 100)
+        hse = {"top": "Happiness", "p": .8, "valence": .5, "arousal": .1}
+        ornek_ekle(con, "D1", "s1", 110, satir(gaze=[[-1000, .1, .1], [-500, .1, .1], [-200, 1.2, .5], [-19000, .5, .5]],
+                                               ham={"hse": hse, "bakisDurum": "aktif"}))
+        ornek_ekle(con, "D1", "s1", 112, satir(gaze=[[-900, .99, .99]], ham={"hse": dict(hse, top="Neutral", valence=-.1, arousal=.3)}))
+        ornek_ekle(con, "D1", "s2", 112, satir(gaze=[], gaze_cal=0, ham={"bakisDurum": "model_yok"}))
+        ornek_ekle(con, "D1", "s2", 114, satir(gaze=[], gaze_cal=0, ham={"bakisDurum": "model_yok"}))
+        ornek_ekle(con, "D1", "s2", 116, satir(gaze=[], gaze_cal=0, ham={"bakisDurum": "kaba"}))
+        ornek_ekle(con, "D1", "s2", 118, satir(gaze=[], gaze_cal=0))   # 14.12 öncesi gibi: bakisDurum yok
+        return con
+
+    def test_sayfa_isi_materyalsiz(self):
+        d = yonetim.ders(self._ders(), "D1")
+        z = d["sayfa_isi"]
+        self.assertEqual(d["materyaller"], [])
+        self.assertEqual((z["nokta"], z["disari"], z["disari_pct"], z["n_ogr"]), (3, 1, 25, 1))   # eski (−19 sn) nokta atılır
+        self.assertEqual(len(z["isi"]), 18)
+        self.assertEqual(len(z["isi"][0]), 32)
+        self.assertEqual(z["isi"][1][3], 1.0)       # (0.1, 0.1) iki nokta → en yoğun
+        self.assertEqual(z["isi"][17][31], 0.5)     # (0.99, 0.99) tek nokta
+
+    def test_sayfa_isi_yoksa_none(self):
+        con = ac(":memory:")
+        ders_ekle(con, "D1", "Ders", "Konu", 100)
+        ogrenci_ekle(con, "D1", "s1", "Ali", None, 101, False)
+        ornek_ekle(con, "D1", "s1", 110, satir(gaze=[], gaze_cal=0))
+        self.assertIsNone(yonetim.ders(con, "D1")["sayfa_isi"])
+        self.assertIsNone(yonetim.ders(con, "D1")["hse"])
+        self.assertIsNone(yonetim.ogrenci(con, "D1", "s1")["sayfa_isi"])
+        self.assertIsNone(yonetim.sayfa_isi([]))
+
+    def test_sayfa_isi_yalniz_disarida(self):
+        z = yonetim.sayfa_isi([{"sid": "s", "gaze_cal": 1, "gaze": json.dumps([[-10, 1.5, .5], [-5, -.1, .2]])}])
+        self.assertIsNone(z["isi"])
+        self.assertEqual((z["nokta"], z["disari"], z["disari_pct"]), (0, 2, 100))
+
+    def test_hse_ders_ve_ogrenci(self):
+        con = self._ders()
+        h = yonetim.ders(con, "D1")["hse"]
+        self.assertEqual(h["n"], 2)
+        self.assertEqual(h["n_ogr"], 1)
+        self.assertEqual(h["yuzde"], {"Happiness": 50, "Neutral": 50})
+        self.assertEqual((h["valence"], h["arousal"]), (0.2, 0.2))
+        o = yonetim.ogrenci(con, "D1", "s1")
+        self.assertEqual(o["hse"]["n"], 2)
+        self.assertEqual(o["hse_zaman"], [[110, .5, .1], [112, -.1, .3]])
+        self.assertIsNone(yonetim.ogrenci(con, "D1", "s2")["hse"])
+        self.assertEqual(yonetim.ogrenci(con, "D1", "s2")["hse_zaman"], [])
+
+    def test_hse_gecersiz_sinif_sayilmaz(self):
+        self.assertIsNone(yonetim.hse_ozet([("s", json.dumps({"hse": {"top": "Joy", "valence": 1}})), ("s", None), ("s", "bozuk")]))
+
+    def test_bakis_durum(self):
+        con = self._ders()
+        d = yonetim.ders(con, "D1")
+        s1, s2 = d["ogrenciler"]
+        self.assertEqual(s1["bakis_nokta"], 4)
+        self.assertEqual(s2["bakis_nokta"], 0)
+        b = s2["bakis_durum"]
+        self.assertEqual((b["n"], b["kayitsiz"], b["en_sik_neden"]), (3, 1, "model_yok"))
+        self.assertEqual(b["yuzde"], {"model_yok": 67, "kaba": 33})
+        o = yonetim.ogrenci(con, "D1", "s1")["bakis_durum"]
+        self.assertEqual((o["n"], o["kayitsiz"], o["yuzde"], o["en_sik_neden"]), (1, 1, {"aktif": 100}, None))
+
+    def test_bakis_durum_kayit_yok(self):
+        b = yonetim.bakis_durum_ozet([None, json.dumps({"n": 3}), json.dumps({"bakisDurum": "uydurma"})])
+        self.assertEqual((b["n"], b["kayitsiz"], b["en_sik_neden"], b["yuzde"]), (0, 3, None, {}))
+
+    def test_etkilesim_ozet(self):
+        from kayit import olay_ekle
+        con = self._ders()
+        olay_ekle(con, "D1", None, 120, "poll", {"id": "p1", "text": "Anladınız mı?", "sure": 20})
+        olay_ekle(con, "D1", "s1", 121, "poll_answer", {"id": "p1", "answer": "hayir", "how": "tik"})
+        olay_ekle(con, "D1", "s1", 122, "poll_answer", {"id": "p1", "answer": "evet", "how": "bas"})   # son cevap sayılır
+        olay_ekle(con, "D1", "s2", 123, "poll_answer", {"id": "p1", "answer": "hayir", "how": "tik"})
+        olay_ekle(con, "D1", "s2", 124, "poll_answer", {"id": "p9", "answer": "evet", "how": "tik"})   # soru kaydı yok
+        olay_ekle(con, "D1", None, 130, "dikkat_soru", {})
+        olay_ekle(con, "D1", "s1", 131, "dikkat_cevap", {"cevap": "evet", "ms": 4000})
+        olay_ekle(con, "D1", "s2", 131, "dikkat_cevap", {"cevap": None, "ms": None})
+        olay_ekle(con, "D1", "s1", 140, "reaction", {"emoji": "👍", "how": "el"})
+        olay_ekle(con, "D1", "s2", 141, "reaction", {"emoji": "👍", "how": "tik"})
+        olay_ekle(con, "D1", "s2", 150, "yardim", {"id": "y1"})
+        olay_ekle(con, "D1", "s2", 151, "yardim_goruldu", {"id": "y1"})
+        olay_ekle(con, "D1", "s1", 160, "uygunsuz", {"hareket": "orta_parmak", "n": 1})
+        olay_ekle(con, "D1", "s1", 161, "uygunsuz", {"hareket": "orta_parmak", "n": 2})
+        e = yonetim.ders(con, "D1")["etkilesim"]
+        p1, p9 = e["sorular"]
+        self.assertEqual((p1["text"], p1["evet"], p1["hayir"], p1["cevap_olay"]), ("Anladınız mı?", 1, 1, 3))
+        self.assertEqual((p1["bas"], p1["tik"]), ({"evet": 1, "hayir": 0}, {"evet": 0, "hayir": 1}))
+        self.assertEqual((p9["text"], p9["t"], p9["evet"]), (None, None, 1))
+        dk = e["dikkat"]
+        self.assertEqual((dk["gonderim"], dk["kayit"], dk["evet"], dk["cevapsiz"], dk["cevap_pct"], dk["evet_pct"], dk["ort_ms"]),
+                         (1, 2, 1, 1, 50, 100, 4000))
+        self.assertEqual(e["tepki"], {"n": 2, "sayi": {"👍": 2}, "nasil": {"el": 1, "tik": 1}})
+        self.assertEqual(e["ogrenci"]["s1"]["uygunsuz"], 2)
+        self.assertEqual(e["ogrenci"]["s2"]["yardim"], 1)
+        self.assertEqual(e["ogrenci"]["s2"]["yardim_goruldu"], 1)
+        self.assertEqual(e["ogrenci"]["s1"]["poll_answer"], 2)
+
+    def test_etkilesim_bos(self):
+        e = yonetim.etkilesim_ozet([])
+        self.assertEqual(e["sorular"], [])
+        self.assertIsNone(e["dikkat"]["cevap_pct"])
+        self.assertEqual(e["ogrenci"], {})
