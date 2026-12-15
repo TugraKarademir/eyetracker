@@ -230,10 +230,23 @@ python odak_egit.py --yeni-veri
 3. Bütün veriyle eğitir ve yeni sürümü yazar: `static/odak/odak<N>.json`.
 4. Sürüm listesini (`static/odak/surumler.json`) ve geçmişi (`outputs/egitim/odak_gecmis.json`) günceller, sürümleri ekrana döker.
 
-Sayfa (`/odak.html`) her zaman son sürümü açar; eski sürüm için `/odak.html?surum=1`.
+Sayfa (`/odak.html`) sürümü şöyle seçer: `?surum=N` varsa o; yoksa yönetim panelinde seçilen etkin sürüm; yoksa son sürüm. Eski sürüm için `/odak.html?surum=1`.
 
 | Seçenek | Ne yapar |
 |---|---|
 | `--k 3` | 3 modelin ortalaması (topluluk); eğitim 3 kat sürer |
 | `--olcme` | ölçümü atlar, yalnız eğitir (hızlı) |
 | `--tur 12` | eğitim turu |
+| `--deney X` | deneyi tekrarlar (yeni sürüm yazar): `temel`, `kisi_kodu`, `belirsizlik_tiklama`, `cogaltma`, `kisi_kodu+cogaltma` |
+| `--yalniz-olc` | `--deney` ile: yalnız ölçer, sürüm yazmaz |
+
+Deneyler (14.12) yeni veri gelince aynı komutla tekrarlanır; önce temel, sonra karşılaştırılacak deney:
+
+```powershell
+python odak_egit.py --yeni-veri --deney temel --yalniz-olc
+python odak_egit.py --deney kisi_kodu+cogaltma
+```
+
+`--deney` ölçümü toplam medyana ek olarak baş sapması kovalarını (0–5°, 5–10°, 10°+), göz kesiti parlaklığı kovalarını, 0/1/3/9 noktayla
+ve tıklamalarla düzeltilmiş hatayı verir; sonuçlar `outputs/egitim/odak_deney_olcumleri.json` ve `odak_gecmis.json`'a yazılır.
+Her deney 12 turda yaklaşık 15–30 dakika sürer (işlemci).

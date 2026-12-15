@@ -676,9 +676,56 @@ def odak_egitimleri():
         if not isinstance(v, dict):
             continue
         o = (gecmis.get(v.get("surum")) or {}).get("olcum")
-        out.append({**v, "olcum": o if isinstance(o, dict) else None,
-                    "dosya_var": os.path.isfile(os.path.join(STATIC, "odak", f"odak{v.get('surum')}.json"))})
-    return {"son": s.get("son") if isinstance(s, dict) else None, "surumler": out}
+        out.append({**v, "olcum": o if isinstance(o, dict) else None, "dosya_var": _odak_dosya_var(v.get("surum"))})
+    return {"son": s.get("son") if isinstance(s, dict) else None,
+            "etkin": s.get("etkin") if isinstance(s, dict) else None, "surumler": out}
+
+
+def _odak_dosya_var(surum):
+    """Sürümün model dosyası (surumler.json ile aynı klasörde odak<N>.json) var mı."""
+    return os.path.isfile(os.path.join(os.path.dirname(ODAK_SURUMLER), f"odak{surum}.json"))
+
+
+_ODAK_YAZ_LOCK = threading.Lock()
+
+
+def odak_etkin_ayarla(surum):
+    """Yönetici: odak.html'in varsayılan açacağı sürümü (surumler.json "etkin") ayarlar; None → alanı kaldırır (son sürüme dön).
+    Yalnız "etkin" alanı değişir, diğer her şey aynen korunur; yazım atomik (geçici dosya + os.replace), yedek dosya yok.
+    Dönüş: (durum_kodu, gövde)."""
+    if surum is not None and (isinstance(surum, bool) or not isinstance(surum, int)):
+        return 400, {"error": "surum tam sayı ya da null olmalı"}
+    with _ODAK_YAZ_LOCK:
+        try:
+            with open(ODAK_SURUMLER, encoding="utf-8") as f:
+                s = json.load(f)
+        except FileNotFoundError:
+            return 404, {"error": "surumler.json bulunamadı (henüz ODAK eğitimi yok)"}
+        except (OSError, ValueError):
+            return 500, {"error": "surumler.json okunamadı ya da bozuk"}
+        if not isinstance(s, dict) or not isinstance(s.get("surumler"), list):
+            return 500, {"error": "surumler.json beklenen biçimde değil"}
+        if surum is None:
+            s.pop("etkin", None)
+        else:
+            if not any(isinstance(v, dict) and v.get("surum") == surum for v in s["surumler"]):
+                return 404, {"error": f"Sürüm {surum} bulunamadı"}
+            if not _odak_dosya_var(surum):
+                return 404, {"error": f"Sürüm {surum} model dosyası (odak{surum}.json) yok"}
+            s["etkin"] = surum
+        gecici = ODAK_SURUMLER + ".yaziliyor"
+        try:
+            with open(gecici, "w", encoding="utf-8") as f:
+                json.dump(s, f, ensure_ascii=False, indent=1)   # odak_egit.py ile aynı biçim
+                f.write("\n")
+            os.replace(gecici, ODAK_SURUMLER)
+        except OSError as e:
+            try:
+                os.remove(gecici)
+            except OSError:
+                pass
+            return 500, {"error": f"surumler.json yazılamadı (klasör salt okunur olabilir, ör. masaüstü paketi): {e.strerror or e}"}
+    return 200, {"ok": True, "etkin": s.get("etkin"), "son": s.get("son")}
 
 
 POLL_SURE = 20   # sn: evet/hayır sorusunun açık kaldığı süre
@@ -1860,6 +1907,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.err("Geçersiz ad ya da inç (5-120)")
         return self.send_json({"ok": True})
 
+    def admin_odak_etkin(self, b):
+        """Yönetici: ODAK etkin sürümü ({surum: N} ya da {surum: null} → son sürüme dön)."""
+        if not self.admin_ok({}):
+            return self.err("Yetkisiz", 403)
+        if "surum" not in b:
+            return self.err("surum alanı gerekli (sayı ya da null)")
+        st, govde = odak_etkin_ayarla(b["surum"])
+        return self.send_json(govde, st)
+
     def admin_katilimci(self, b):
         if not self.admin_ok({}):
             return self.err("Yetkisiz", 403)
@@ -2121,7 +2177,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.err("Geçersiz JSON")
         routes = {"/api/class": self.create_class, "/api/join": self.join,
                   "/api/metrics": self.metrics, "/api/event": self.event,
-                  "/api/admin/katilimci": self.admin_katilimci, "/api/ekran-kayit": self.ekran_kayit, "/api/admin/ekran": self.admin_ekran, "/api/admin/ogretmen": self.admin_ogretmen}
+                  "/api/admin/katilimci": self.admin_katilimci, "/api/ekran-kayit": self.ekran_kayit, "/api/admin/ekran": self.admin_ekran, "/api/admin/ogretmen": self.admin_ogretmen,
+                  "/api/admin/odak_etkin": self.admin_odak_etkin}
         fn = routes.get(u.path)
         if not fn:
             return self.err("Bulunamadı", 404)

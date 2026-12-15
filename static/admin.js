@@ -1622,27 +1622,96 @@ const medyan = (a) => { a = a.filter((x) => x != null).sort((x, y) => x - y); re
 // ---- Derin öğrenme (09.12, kullanıcı isteği): toplanan verinin derin öğrenme için dökümü ve yol haritası.
 // Sayılar sunucudaki kayıtlardan (veri_seti.py); ilk açılışta büyük kare dosyaları taranır (1-2 dk), sonra önbellekten gelir.
 // 14.12: ODAK eğitimleri (odak_egit.py'nin yazdığı sürümler): hızlı gelir, kare taraması beklenmeden üstte gösterilir
+// 14.12 (kullanıcı isteği): kart sürüm geçiş paneli: her sürüm odak.html'de açılır; "Etkin yap" surumler.json "etkin"i yazar
+// (odak.html ?surum= verilmezse etkin sürümü, o da yoksa son sürümü açar). Ölçüm alanları genel tabloda; olmayan alan "veri yok".
+const ODAK_DENEY = { temel: "Temel", kisi_kodu: "Kişi kodu", belirsizlik_tiklama: "Belirsizlik + tıklama", cogaltma: "Çoğaltma", "kisi_kodu+cogaltma": "Kişi kodu + çoğaltma" };
+function odakOlcumDuz(o, on = "", out = {}) {   // iç içe ölçüm nesnesini "a.b" anahtarlarına açar (2 düzey); diziler kısa JSON
+  for (const [k, v] of Object.entries(o || {})) {
+    const ad = on ? `${on}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v) && !on) odakOlcumDuz(v, ad, out);
+    else out[ad] = v;
+  }
+  return out;
+}
+function odakDeger(v) {
+  if (v == null) return YOK;
+  if (typeof v === "number") return Number.isInteger(v) ? v.toLocaleString("tr-TR") : (Math.round(v * 10) / 10).toLocaleString("tr-TR");
+  if (typeof v === "boolean") return v ? "evet" : "hayır";
+  if (typeof v === "object") { const s = JSON.stringify(v); return `<span class="small" title="${esc(s)}">${esc(s.length > 80 ? s.slice(0, 80) + "…" : s)}</span>`; }
+  return esc(String(v));
+}
 function odakKarti(D) {
   const L = D?.surumler || [];
-  if (!L.length) return `<div class="card"><h3>ODAK eğitimleri</h3><div class="muted small">Henüz eğitilmiş ODAK sürümü yok (static/odak/surumler.json bulunamadı). Eğitim: <code>python odak_egit.py</code> (KOMUTLAR.md, bölüm 6).</div></div>`;
+  if (!L.length) return `<div class="card" id="odakKart"><h3>ODAK eğitimleri</h3><div class="muted small">Henüz eğitilmiş ODAK sürümü yok (static/odak/surumler.json bulunamadı). Eğitim: <code>python odak_egit.py</code> (KOMUTLAR.md, bölüm 6).</div></div>`;
   const px = (v) => (v == null ? YOK : `${Math.round(v)} px`);
-  const satirlar = [...L].reverse().map((v) => `<tr>
-      <td><b>ODAK-${v.surum}</b>${v.surum === D.son ? ' <span class="pill" style="background:var(--good);color:#fff">kullanılan</span>' : ""}${v.dosya_var ? "" : ' <span class="pill" style="background:var(--warn);color:#fff">model dosyası yok</span>'}</td>
-      <td>${esc(v.egitim_tarihi ?? "")}</td><td>${v.k ?? YOK} model</td><td>${v.tur ?? YOK} tur</td>
-      <td>${v.kare != null ? Number(v.kare).toLocaleString("tr-TR") : YOK} kare · ${v.kisi_kaydi ?? YOK} kişi kaydı</td>
+  const etkin = D.etkin ?? D.son;   // odak.html'in ?surum= olmadan açtığı sürüm
+  const pill = (renk, metin) => ` <span class="pill" style="background:var(--${renk});color:#fff">${metin}</span>`;
+  const linkBtn = "text-decoration:none";
+  const satirlar = [...L].reverse().map((v) => {
+    const ac = v.dosya_var
+      ? `<a class="btn sm" style="${linkBtn}" href="/odak.html?surum=${enc(v.surum)}" target="_blank" rel="noopener">Aç</a>`
+      : '<button class="btn sm" disabled title="Model dosyası yok">Aç</button>';
+    const etkinYap = v.surum === etkin ? "" : `<button class="btn sm" data-odak-etkin="${esc(v.surum)}"${v.dosya_var ? "" : ' disabled title="Model dosyası yok"'}>Etkin yap</button>`;
+    const deney = v.deney_ad || ODAK_DENEY[v.deney] || v.deney;
+    return `<tr${v.surum === etkin ? ' style="background:var(--surface-2)"' : ""}>
+      <td style="white-space:nowrap"><b>ODAK-${esc(v.surum)}</b>${v.surum === etkin ? pill("good", D.etkin == null ? "Etkin (son sürüm)" : "Etkin") : ""}${v.surum === D.son && v.surum !== etkin ? pill("accent", "son") : ""}${v.dosya_var ? "" : pill("warn", "model dosyası yok")}</td>
+      <td>${deney ? `<b>${esc(deney)}</b>` : '<span class="muted small">—</span>'}${v.aciklama ? `<div class="muted small">${esc(v.aciklama)}</div>` : ""}</td>
+      <td>${esc(v.egitim_tarihi ?? "")}</td>
+      <td>${v.kare != null ? Number(v.kare).toLocaleString("tr-TR") : YOK} kare · ${v.kisi_kaydi ?? YOK} kişi kaydı<div class="muted small">${v.k ?? "?"} model · ${v.tur ?? "?"} tur</div></td>
       <td><b>${px(v.olcum_medyan_px)}</b>${v.olcum?.titreme_px != null ? ` <span class="muted small">titreme ${px(v.olcum.titreme_px)}</span>` : ""}</td>
-      <td class="small muted">${esc(v.olcum_notu ?? v.olcum?.yontem ?? "")}<br>${esc(v.egitim_dosyasi ?? "")}</td></tr>`).join("");
-  return `<div class="card"><h3>ODAK eğitimleri</h3>
+      <td class="small muted">${esc(v.olcum_notu ?? v.olcum?.yontem ?? "")}${v.egitim_dosyasi ? `<br>${esc(v.egitim_dosyasi)}` : ""}</td>
+      <td style="white-space:nowrap">${ac} ${etkinYap}</td></tr>`;
+  }).join("");
+  // Karşılaştırma: bütün sürümlerin ölçüm alanları (kova ölçümleri dahil) yan yana; bir sürümde olmayan alan "veri yok"
+  const olculu = [...L].reverse().filter((v) => v.olcum && Object.keys(v.olcum).length);
+  const duz = olculu.map((v) => odakOlcumDuz(v.olcum));
+  const anahtarlar = [...new Set(duz.flatMap((d) => Object.keys(d)))];
+  const karsilastirma = olculu.length ? `<details style="margin-top:10px"><summary><b>Ölçüm ayrıntısı ve sürüm karşılaştırması</b> <span class="muted small">(${anahtarlar.length} alan; baş sapması / ışık kovaları, nokta sayısına göre medyan varsa burada)</span></summary>
+      <div class="tbl"><table><thead><tr><th>Alan</th>${olculu.map((v) => `<th class="num">ODAK-${esc(v.surum)}</th>`).join("")}</tr></thead><tbody>
+      ${anahtarlar.map((k) => `<tr><td class="small">${esc(k)}</td>${duz.map((d) => `<td class="num">${k in d ? odakDeger(d[k]) : YOK}</td>`).join("")}</tr>`).join("")}
+      </tbody></table></div><div class="note">Farklı ölçüm düzenleriyle (not sütunu) elde edilen değerler birebir karşılaştırılamaz.</div></details>` : "";
+  return `<div class="card" id="odakKart"><h3>ODAK eğitimleri</h3>
     <div class="muted small" style="margin-bottom:8px">Kalibrasyonsuz bakış modeli (Otomatik, Doğrudan, Anlık Konumlama). Ölçüm: kişi dışarıda bırakılarak (model o kişiyi hiç görmeden), kişi başına medyan bakış hatası, sonra kişiler üzerinden medyan. Düşük daha iyi. Sürümler arası karşılaştırma için not sütununa bakın: farklı ölçümler birebir karşılaştırılamaz. Yeni eğitim: <code>python odak_egit.py --yeni-veri</code></div>
-    <div class="tbl"><table><thead><tr><th>Sürüm</th><th>Tarih</th><th>Topluluk</th><th>Eğitim</th><th>Veri</th><th>Bakış hatası</th><th>Not</th></tr></thead><tbody>${satirlar}</tbody></table></div></div>`;
+    <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap;align-items:center">
+      <a class="btn sm primary" style="${linkBtn}" href="/odak.html" target="_blank" rel="noopener">Etkin sürümü aç (ODAK-${esc(etkin ?? "?")})</a>
+      ${D.etkin != null && D.etkin !== D.son ? `<button class="btn sm" data-odak-etkin="">Son sürüme dön (ODAK-${esc(D.son)})</button>` : ""}
+      <span class="muted small">“Etkin yap”: odak.html adres çubuğunda sürüm verilmeden açıldığında bu sürümü kullanır.</span></div>
+    <div class="tbl"><table><thead><tr><th>Sürüm</th><th>Deney</th><th>Tarih</th><th>Veri</th><th>Bakış hatası</th><th>Ölçüm notu</th><th></th></tr></thead><tbody>${satirlar}</tbody></table></div>
+    ${karsilastirma}<div class="error" id="odakErr"></div></div>`;
+}
+function odakBagla(live) {   // "Etkin yap" / "Son sürüme dön": yazınca yalnız ODAK kartı yeniden çizilir
+  const kart = APP.querySelector("#odakKart");
+  if (!kart) return;
+  kart.querySelectorAll("[data-odak-etkin]").forEach((b) => {
+    b.onclick = async () => {
+      const surum = b.dataset.odakEtkin === "" ? null : Number(b.dataset.odakEtkin);
+      const acik = [...kart.querySelectorAll("[data-odak-etkin]")].filter((x) => !x.disabled);   // dosyası olmayanlar kapalı kalır
+      acik.forEach((x) => (x.disabled = true));
+      try {
+        await aapi("odak_etkin", { surum });
+        const D = await aapi("odak");
+        if (!live()) return;
+        kart.outerHTML = odakKarti(D);
+        odakBagla(live);
+        toast(surum == null ? "Etkin sürüm kaldırıldı: odak.html son sürümü açar" : `Etkin sürüm: ODAK-${surum}`);
+      } catch (err) {
+        if (err instanceof Yetkisiz) return;
+        const e = kart.querySelector("#odakErr");
+        if (e) e.textContent = "Etkin sürüm ayarlanamadı: " + err.message;
+        acik.forEach((x) => (x.disabled = false));
+      }
+    };
+  });
 }
 async function viewDerin(_p, live) {
   const D = await aapi("odak").catch(() => null);
   if (!live()) return;
-  const odakHtml = odakKarti(D);
+  let odakHtml = odakKarti(D);
   APP.innerHTML = odakHtml + '<div class="card muted">Kare dosyaları taranıyor… İlk açılış 1-2 dakika sürebilir; sonraki açılışlar önbellekten gelir.</div>';
+  odakBagla(live);
   const V = await aapi("veri_seti");
   if (!live()) return;
+  odakHtml = APP.querySelector("#odakKart")?.outerHTML ?? odakHtml;   // tarama sırasında etkin sürüm değiştiyse güncel kart korunur
   const O = V.ozet, E = V.kisi_esik, kayit = O.kisi, kodlu = V.kisiler.filter((k) => k.kod).length;
   const sayi = (v) => (v == null ? YOK : Number(v).toLocaleString("tr-TR"));
   const mb = (b) => (b == null ? YOK : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB");
@@ -1694,6 +1763,7 @@ async function viewDerin(_p, live) {
       <li>Her öğrenciye kalıcı katılımcı kodu; aynı kişiden farklı günlerde test.</li>
       <li>Daha çok kişi ve çeşitlilik: gözlük, ışık, kamera.</li>
     </ol><div class="note">Ayrıntılı araştırma notu ve kaynaklar: outputs/derin_ogrenme_arastirma.md (sunucu klasöründe).</div></div>`;
+  odakBagla(live);
   ["dlDers", "dlAsama", "dlAlan", "dlKisi"].forEach((id) => tabloDuzen(APP.querySelector("#" + id), "derin_" + id));
 }
 

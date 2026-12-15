@@ -14,6 +14,7 @@
   #hata { color: #f87171; min-height: 1.4em; }
   #bilgi { position: fixed; top: 10px; left: 12px; z-index: 4; font-size: 13px; opacity: .7; display: none; line-height: 1.5; }
   #bilgi b { color: #facc15; letter-spacing: .08em; }
+  #guven { position: fixed; border-radius: 50%; border: 1px dashed rgba(250,204,21,.45); pointer-events: none; z-index: 3; display: none; }
   #nokta { position: fixed; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 3px solid #facc15;
            background: rgba(250,204,21,.15); pointer-events: none; z-index: 3; display: none; transition: opacity .2s; }
   #izgara div { position: fixed; border: 1px dashed rgba(255,255,255,.06); pointer-events: none; }
@@ -32,6 +33,7 @@
   <div id="hata"></div>
 </div>
 <div id="izgara"></div>
+<div id="guven"></div>
 <div id="nokta"></div>
 <div id="bilgi"></div>
 <div id="durum"></div>
@@ -50,11 +52,19 @@
 <script>
 // ODAK sayfası (11.12, kullanıcı kararı): yalnız bakış yakalama. Sorulan bir şey, kalibrasyon ve veri kaydı yok; model ne tahmin
 // ediyorsa nokta oraya gider. Model girdisi bakış testindeki kare kaydıyla aynı (re + p3: kare_kayit.js satir()).
-// ?surum=N ile belirli sürüm; verilmezse surumler.json'daki son sürüm (odak_egit.py yazar), o da yoksa 1
+// Sürüm (14.12): ?surum=N varsa o; yoksa surumler.json "etkin" (yönetim panelinde seçilir); yoksa "son"; o da yoksa 1.
+// Kişi kodu / belirsizlik sürümlerinde (bilgi.tiklama_duzeltme) sayfaya yapılan tıklamalar, tıklamadan hemen önceki karelerle
+// kişi kodunu/sapmayı yalnız bellekte düzeltir (soru yok, kayıt ya da gönderim yok; Esc sıfırlar). Varyanslı sürümde kesikli
+// halka tahminin belirsizliğini (1 σ) gösterir.
 const SURUM_ISTEK = new URLSearchParams(location.search).get("surum");
 const P3 = ["yaw", "pitch", "roll", "dist", "tx", "ty", "tz"];
 // $ (querySelector) common.js'ten gelir; burada yeniden tanımlamak bütün betiği durduruyordu (11.12: "Başlat" çalışmadı)
-let M = null, gaze = null, sonT = null, sayac = [], fx = null, fy = null;
+let M = null, gaze = null, sonT = null, sayac = [], fx = null, fy = null, deneyAd = "", sonKareler = [], tiklamalar = [], sonSd = null;
+
+function surumSec(liste) {
+  if (SURUM_ISTEK) return SURUM_ISTEK;
+  return String(liste?.etkin ?? liste?.son ?? 1);
+}
 
 function izgaraKur() {
   const z = $("#izgara"); z.innerHTML = "";
@@ -68,14 +78,14 @@ function izgaraKur() {
 async function basla() {
   $("#basla").disabled = true; $("#hata").textContent = "";
   try {
-    let surum = SURUM_ISTEK;
-    if (!surum) {
-      try { const l = await fetch("/odak/surumler.json", { cache: "no-store" }); surum = l.ok ? String((await l.json()).son ?? 1) : "1"; }
-      catch { surum = "1"; }
-    }
+    let liste = null;
+    try { const l = await fetch("/odak/surumler.json", { cache: "no-store" }); liste = l.ok ? await l.json() : null; } catch {}
+    const surum = surumSec(liste);
     const r = await fetch(`/odak/odak${encodeURIComponent(surum)}.json`, { cache: "no-store" });
     if (!r.ok) throw new Error(`ODAK-${surum} model dosyası bulunamadı`);
     M = Odak.yukle(await r.json());
+    const kayit = (liste?.surumler || []).find((x) => String(x.surum) === String(surum));
+    deneyAd = M.bilgi.deney_ad || kayit?.deney_ad || "Temel";
     try { await document.documentElement.requestFullscreen?.(); } catch {}   // eğitim verisi çoğunlukla tam ekrandan
     const video = $("#video");
     const stream = window.KameraMod ? (await KameraMod.ac({})).stream
@@ -104,17 +114,42 @@ function dongu() {
   sonT = l.t;
   if (l.blink || !l.re) return;   // göz kırpmada son nokta kalır
   const ps = (l.pose3K || l.yuz2dK || l.kureK) ? l.pose3K : l.pose3;   // kayıttaki p3 ile aynı seçim
-  const t = Odak.tahmin(M, l.re, ps ? P3.map((k) => ps[k]) : null);
-  if (!t) return;
+  const p3 = ps ? P3.map((k) => ps[k]) : null;
+  const ta = Odak.tahminAyrinti(M, l.re, p3);
+  if (!ta) return;
+  const t = ta.xy;
+  if (M.bilgi.tiklama_duzeltme) {   // tıklamadan önceki ~0,6 sn'nin karelerini tut
+    sonKareler.push({ t: simdi, re: l.re, p3 }); while (sonKareler.length && simdi - sonKareler[0].t > 0.6) sonKareler.shift();
+  }
   const x = Math.min(Math.max(fx.f(t[0], l.t), 0), 1), y = Math.min(Math.max(fy.f(t[1], l.t), 0), 1);
   const n = $("#nokta"); n.style.display = "block"; n.style.opacity = "1";
   n.style.left = `${x * innerWidth}px`; n.style.top = `${y * innerHeight}px`;
+  const gv = $("#guven");
+  if (ta.sd) {
+    sonSd = Math.hypot(ta.sd[0] * innerWidth, ta.sd[1] * innerHeight);
+    const r = Math.min(Math.max(sonSd, 22), Math.max(innerWidth, innerHeight) / 2);
+    Object.assign(gv.style, { display: "block", left: `${x * innerWidth - r}px`, top: `${y * innerHeight - r}px`, width: `${2 * r}px`, height: `${2 * r}px` });
+  } else gv.style.display = "none";
   const hucre = Math.min(2, Math.floor(y * 3)) * 3 + Math.min(2, Math.floor(x * 3));
   [...$("#izgara").children].forEach((d, i) => d.classList.toggle("aktif", i === hucre));
   sayac.push(simdi); while (sayac.length && simdi - sayac[0] > 2) sayac.shift();
-  $("#bilgi").innerHTML = `<b>ODAK-${M.bilgi.surum}</b>${(M.Ws?.length || 1) > 1 ? ` (${M.Ws.length} model ortalaması)` : ""} · ${M.bilgi.kare.toLocaleString("tr-TR")} kare, ${M.bilgi.kisi_kaydi} kişi kaydıyla eğitildi
-    (${M.bilgi.egitim_tarihi}) · ${(sayac.length / 2).toFixed(0)} tahmin/sn · kayıt yok`;
+  const guven = sonSd == null || !ta.sd ? "" : ` · güven: ${sonSd < 120 ? "yüksek" : sonSd < 250 ? "orta" : "düşük"} (±${Math.round(sonSd)} px)`;
+  const tik = M.bilgi.tiklama_duzeltme ? ` · tıklama düzeltmesi: ${tiklamalar.length}${tiklamalar.length ? " (Esc sıfırlar)" : ""}` : "";
+  $("#bilgi").innerHTML = `<b>ODAK-${M.bilgi.surum}</b> · ${deneyAd}${(M.Ws?.length || 1) > 1 ? ` (${M.Ws.length} model ortalaması)` : ""} · ${M.bilgi.kare.toLocaleString("tr-TR")} kare, ${M.bilgi.kisi_kaydi} kişi kaydıyla eğitildi
+    (${M.bilgi.egitim_tarihi}) · ${(sayac.length / 2).toFixed(0)} tahmin/sn${guven}${tik} · kayıt yok`;
 }
+
+// Tıklama = o an tıklanan yere bakılıyor varsayımı; yalnız bellekte, en çok son 30 tıklama
+function tikla(e) {
+  if (!M?.bilgi?.tiklama_duzeltme || $("#giris").style.display !== "none" || !sonKareler.length) return;
+  const hedef = [e.clientX / innerWidth, e.clientY / innerHeight];
+  const kareler = sonKareler.slice(-8).map((k) => ({ pre: Odak.onHazirla(M, k.re, k.p3), hedef })).filter((k) => k.pre);
+  if (!kareler.length) return;
+  tiklamalar.push(kareler); if (tiklamalar.length > 30) tiklamalar.shift();
+  M.kisi = Odak.coz(M, tiklamalar.flat(), { hedef_sayisi: tiklamalar.length });
+}
+addEventListener("pointerdown", tikla);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && M) { tiklamalar = []; M.kisi = null; } });
 
 $("#basla").onclick = basla;
 </script>

@@ -678,13 +678,60 @@ class SunucuYonetim(unittest.TestCase):
         su, ge = os.path.join(td, "surumler.json"), os.path.join(td, "gecmis.json")
         with unittest.mock.patch.object(server, "ODAK_SURUMLER", su), unittest.mock.patch.object(server, "ODAK_GECMIS", ge):
             st, b, _ = self.get("/api/admin/odak")
-            self.assertEqual((st, json.loads(b)), (200, {"son": None, "surumler": []}))   # dosya yoksa boş, uydurma yok
+            self.assertEqual((st, json.loads(b)), (200, {"son": None, "etkin": None, "surumler": []}))   # dosya yoksa boş, uydurma yok
             json.dump({"son": 2, "surumler": [{"surum": 2, "k": 5, "olcum_medyan_px": 206.1}]}, open(su, "w", encoding="utf-8"))
             json.dump([{"surum": 2, "olcum": {"titreme_px": 29.7}}], open(ge, "w", encoding="utf-8"))
             d = json.loads(self.get("/api/admin/odak")[1])
             self.assertEqual((d["son"], d["surumler"][0]["olcum"]["titreme_px"], d["surumler"][0]["k"]), (2, 29.7, 5))
             self.assertIn("dosya_var", d["surumler"][0])
             self.assertEqual(self.get("/api/admin/odak", None)[0], 403)
+
+    def test_odak_etkin_ayarla(self):   # 14.12: yönetimden ODAK sürüm geçişi; gerçek static/odak/surumler.json'a dokunulmaz
+        td = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, td, True)
+        su = os.path.join(td, "surumler.json")
+        p = unittest.mock.patch.object(server, "ODAK_SURUMLER", su); p.start(); self.addCleanup(p.stop)
+        self.assertEqual(self.admin_post("/api/admin/odak_etkin", {"surum": 1})[0], 404)   # surumler.json yok
+        ilk = {"son": 3, "ekstra": {"a": [1, 2]}, "surumler": [
+            {"surum": 1, "deney": "temel", "olcum_medyan_px": 201.4, "olcum_notu": "ş"},
+            {"surum": 2, "deney_ad": "Kişi kodu"}, {"surum": 3}]}
+        with open(su, "w", encoding="utf-8") as f:
+            json.dump(ilk, f, ensure_ascii=False)
+        for n in (1, 3):   # 2'nin model dosyası yok
+            open(os.path.join(td, f"odak{n}.json"), "w").close()
+        oku = lambda: json.load(open(su, encoding="utf-8"))
+        # yetkisiz: anahtarsız ve yanlış anahtar → 403, dosya değişmez
+        self.assertEqual(post(self.base, "/api/admin/odak_etkin", {"surum": 1})[0], 403)
+        r = urllib.request.Request(self.base + "/api/admin/odak_etkin", json.dumps({"surum": 1}).encode(),
+                                   {"Content-Type": "application/json", "X-Admin-Key": "yanlis"})
+        with self.assertRaises(urllib.error.HTTPError) as c:
+            urllib.request.urlopen(r)
+        self.assertEqual(c.exception.code, 403)
+        self.assertEqual(oku(), ilk)
+        # geçerli
+        st, b = self.admin_post("/api/admin/odak_etkin", {"surum": 1})
+        self.assertEqual((st, b["etkin"]), (200, 1))
+        self.assertEqual(oku(), {**ilk, "etkin": 1})   # yalnız "etkin" eklendi, diğer her şey aynen
+        self.assertEqual(json.loads(self.get("/api/admin/odak")[1])["etkin"], 1)
+        # geçersiz / olmayan / dosyası olmayan
+        self.assertEqual(self.admin_post("/api/admin/odak_etkin", {"surum": "1"})[0], 400)
+        self.assertEqual(self.admin_post("/api/admin/odak_etkin", {"surum": True})[0], 400)
+        self.assertEqual(self.admin_post("/api/admin/odak_etkin", {"surum": 1.5})[0], 400)
+        self.assertEqual(self.admin_post("/api/admin/odak_etkin", {})[0], 400)
+        self.assertEqual(self.admin_post("/api/admin/odak_etkin", {"surum": 9})[0], 404)
+        self.assertEqual(self.admin_post("/api/admin/odak_etkin", {"surum": 2})[0], 404)
+        self.assertEqual(oku()["etkin"], 1)
+        # null → "etkin" kaldırılır (son sürüme dön), diğerleri korunur; yedek/geçici dosya kalmaz
+        st, b = self.admin_post("/api/admin/odak_etkin", {"surum": None})
+        self.assertEqual((st, b["etkin"], b["son"]), (200, None, 3))
+        self.assertEqual(oku(), ilk)
+        self.assertEqual(sorted(os.listdir(td)), ["odak1.json", "odak3.json", "surumler.json"])
+        # yazılamazsa anlaşılır hata (masaüstü paketinde static salt okunur olabilir)
+        with unittest.mock.patch.object(server.os, "replace", side_effect=PermissionError(13, "Erişim engellendi")):
+            st, b = self.admin_post("/api/admin/odak_etkin", {"surum": 3})
+        self.assertEqual(st, 500)
+        self.assertIn("yazılamadı", b["error"])
+        self.assertEqual(oku(), ilk)
+        self.assertEqual(sorted(os.listdir(td)), ["odak1.json", "odak3.json", "surumler.json"])
 
     def test_admin_404_ve_400(self):
         self.assertEqual(self.get("/api/admin/ders?code=ZZZZ")[0], 404)
